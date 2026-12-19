@@ -13,8 +13,8 @@ ZeroDX never transmits.
 
 ## Features
 
-- **Weak-signal modes:** FT8, FT4, JS8 (Normal, Slow, Fast, Turbo), CW and WSPR. **Enter** finds a receiver and a
-  band with activity for the time of day; a station journal, DX Hunter and a 20 m Multi view decode several modes at once.
+- **Weak-signal modes:** FT8, FT4, JS8 (Normal, Slow, Fast, Turbo), CW and WSPR. **Enter** picks a receiver and the
+  band most likely to be active at this time of day (best effort; the band may be quiet); a station journal, DX Hunter and a 20 m Multi view decode several modes at once.
 - **Data modes**, all from the Home mode list:
   - RTTY, PSK31/63/125, NAVTEX, SITOR-B, DSC and NCDXF beacons.
   - SSTV and WeatherFax pictures, saved as PNG.
@@ -52,7 +52,7 @@ The softkey row at the bottom of every screen (keys **4**–**8**) shows what yo
 
 | On Home | |
 | --- | --- |
-| **Enter** | Find activity in the selected mode (automatic band and receiver) |
+| **Enter** | Search for activity in the selected mode (automatic band and receiver, best effort) |
 | **4** Mode | Mode list: weak-signal, text, images, data links |
 | **5** Band | Choose the band or service frequency |
 | **6** Source | Receivers; **5** there filters public receivers by country |
