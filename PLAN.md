@@ -556,6 +556,8 @@ Real speech has energy above 4 kHz, so voice reads 0.12–0.24 even on a good si
 
 The decode page shows text streams (RTTY, PSK, CW-style) as wrapped text, reports (NAVTEX, SITOR-B, DSC, APRS, ACARS, HFDL, NCDXF) one per row with the position and reporting station when the message carries one, and pictures (SSTV, WeatherFax) as they arrive. Every finished or interrupted picture is saved to `images/` as PNG with its receiver, dial and start time. Data modes keep no station log and are not offered to the DX Hunter.
 
+**Changing mode while searching.** On the waterfall or decode page, **A** opens the mode list; **7 Use** restarts in the chosen mode at once. A recording replays again in the new mode. A live search keeps its current receiver first when it can tune the new mode (the band is chosen again), and otherwise ranks receivers as usual; **Esc** returns without change. DX Hunter must be stopped first. *Test:* `tests/data_ui.cpp` switches an RTTY replay to PSK31 on the same recording.
+
 **Search.** Each data mode dwells long enough for its traffic (RTTY/PSK 60 s, APRS/ACARS/HFDL 120 s, NCDXF 180 s, SSTV 300 s, NAVTEX/SITOR-B/DSC/WeatherFax 600 s) and a search gives a mode at least three dwells. A receiver is confirmed only by a report that passed the decoder's integrity checks, a callsign in decoded text, or a picture that kept 16 lines of sync, never by noise.
 
 | Mode | Decoder input | Live status (19 December 2026) |

@@ -239,8 +239,8 @@ void Screen::receiver() {
         text(12, 120, 298, pair && s.active() ? "Attempt " + std::to_string(s.attempts) + " / 3" : "S   Choose a source", p.accent);
         return;
     }
-    text(6, 32, m.page==Page::Radio ? 140 : 177, std::string(label(pair->receiver.source)) + "  " + pair->receiver.name, p.dim, 10);
-    if (m.page==Page::Radio) text(151,32,34,"V ID",p.accent,10);
+    text(6, 32, m.page==Page::Radio ? 104 : 177, std::string(label(pair->receiver.source)) + "  " + pair->receiver.name, p.dim, 10);
+    if (m.page==Page::Radio) text(112,32,72,"A Mode  V ID",p.accent,10);
     text(186, 32, 46, m.muted ? "MUTE" : "V" + std::to_string(m.volume), m.muted ? p.mark : p.dim, 10);
     std::string progress = m.dx.hunter.active() ? "HUNT" : replay ? "WAV" : !s.request.locked.empty() ? "LOCK" : std::to_string(s.attempts) + "/3";
     if (slot_samples(mode) && s.active()) progress += "   " + std::to_string(m.seconds) + "s";

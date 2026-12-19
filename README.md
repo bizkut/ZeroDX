@@ -62,7 +62,8 @@ The softkey row at the bottom of every screen (keys **4**–**8**) shows what yo
 | **J** / **Y** | Journal / DX Hunter |
 | **K** | Stop |
 
-While decoding, **N** tries the next receiver, **S** picks one, **L** locks it and **R** saves the last minute of audio.
+While decoding, **A** switches to another mode (keeping the receiver when it can), **V** identifies the signal under
+the cursor, **N** tries the next receiver, **S** picks one, **L** locks it and **R** saves the last minute of audio.
 
 ### Your own receivers
 

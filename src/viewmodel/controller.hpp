@@ -84,6 +84,7 @@ private:
     std::shared_ptr<const CountryMap> country_map;
     const CountryMap* countries(); // loaded on first use; null if the asset is missing
     void country_open();
+    void switch_mode(Mode mode);
     std::vector<Receiver> local;
     std::future<std::array<Directory, 2>> fetching; // Airspy, KiwiSDR
     std::future<std::vector<Receiver>> enumerating;

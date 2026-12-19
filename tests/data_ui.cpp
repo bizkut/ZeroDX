@@ -131,6 +131,15 @@ int main(int argc,char** argv) try {
           "RTTY text not decoded from the recording");
     if (m.page!=Page::Decode) keys(" ");
     shot("rtty");
+    // A on the waterfall opens the mode list; choosing PSK31 replays the same
+    // recording in that mode, and Esc from the list returns to the waterfall.
+    keys(" "); check(m.page==Page::Radio,"Space did not return to the waterfall");
+    keys("a"); check(m.page==Page::Modes && mode_order[size_t(m.mode_row)]==Mode::RTTY,"A did not open the mode list at RTTY");
+    keys("\033"); check(m.page==Page::Radio && s.request.mode==Mode::RTTY,"Esc did not return to the waterfall unchanged");
+    keys("ax\r");
+    check(m.page==Page::Radio && s.request.mode==Mode::PSK31 && s.current() &&
+          s.current()->receiver.source==Source::Replay && s.current()->receiver.host.ends_with("_RTTY.wav"),
+          "mode switch did not replay the same recording as PSK31");
     keys("k");
     // A WeatherFax recording: the picture shows on the decode page while it
     // arrives and the finished chart is saved to images/.

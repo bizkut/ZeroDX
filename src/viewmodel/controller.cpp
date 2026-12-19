@@ -208,6 +208,41 @@ void Controller::start() {
     if (allow_remote && m.controls.locked.empty() && m.search.active()) refresh(true);
 }
 
+// A mode chosen on the waterfall: restart in it at once. A recording replays
+// again in the new mode; a live search keeps its receiver first when that
+// receiver can tune the new mode, then falls back to the usual ranking.
+void Controller::switch_mode(Mode mode) {
+    auto& m = model;
+    auto& s = m.search;
+    const auto* current = s.current();
+    if (mode == Mode::HFDL && !hf::helper_installed("dumphfdl")) { notify("HFDL needs dumphfdl installed"); return; }
+    if (current && current->receiver.source == Source::Replay) {
+        auto pair = *current;
+        auto request = s.request;
+        request.mode = mode;
+        m.preview.reset();
+        open(Page::Radio);
+        change(s.begin(request, {std::move(pair)}, Clock::now()));
+        return;
+    }
+    m.controls.mode = mode;
+    m.controls.dial = 0;
+    const auto keep = current ? current->receiver.id : std::string{};
+    if (!keep.empty() && m.controls.locked.empty()) {
+        auto pairs = rank(m.controls, m.receivers, store.history(utc()), utc());
+        std::ranges::stable_partition(pairs, [&](const Candidate& p) { return p.receiver.id == keep; });
+        if (!pairs.empty() && pairs.front().receiver.id == keep) {
+            m.dx.hunter.stop();
+            m.waiting = false;
+            m.preview.reset();
+            open(Page::Radio);
+            change(s.begin(m.controls, std::move(pairs), Clock::now()));
+            return;
+        }
+    }
+    start();
+}
+
 void Controller::select_file(const fs::path& path) {
     Receiver r;
     r.source = Source::Replay;
@@ -615,6 +650,15 @@ void Controller::handle(int c) {
         return;
     }
     if (m.page==Page::Radio && c=='v') { probe_signal(); return; }
+    // A on the waterfall: pick another mode and restart in it.
+    if ((m.page==Page::Radio || m.page==Page::Decode) && c=='a' && (s.active() || m.waiting)) {
+        if (m.dx.hunter.active()) { notify("DX Hunter is pinned. K to stop."); return; }
+        const auto mode = s.active() ? s.request.mode : m.controls.mode;
+        m.mode_row = int(std::ranges::find(mode_order, mode) - std::begin(mode_order));
+        m.mode_return = m.page;
+        open(Page::Modes);
+        return;
+    }
     if (m.page != Page::Dial && m.page != Page::Host && dx_key(c)) return;
     if (c == 27) {
         if (m.page == Page::Home) notify("Hold Esc for 3 seconds to exit");
@@ -671,8 +715,9 @@ void Controller::handle(int c) {
     bool sideways = c == 1003 || c == 1004 || c == 'z' || c == 'c';
     if (m.page == Page::Modes) {
         if (delta) m.mode_row = wrap(m.mode_row, delta, std::size(mode_order));
-        if (c == 13) { r.mode = mode_order[m.mode_row]; r.dial = 0; open(Page::Home); }
-        if (c == 27) open(Page::Home);
+        if (c == 13 && m.mode_return != Page::Home) switch_mode(mode_order[m.mode_row]);
+        else if (c == 13) { r.mode = mode_order[m.mode_row]; r.dial = 0; open(Page::Home); }
+        if (c == 27) open(m.mode_return);
         return;
     }
     if (m.page == Page::Country) {
@@ -691,6 +736,7 @@ void Controller::handle(int c) {
     if (m.page == Page::Home) {
         if (c == 'v') {
             m.mode_row = int(std::ranges::find(mode_order, r.mode) - std::begin(mode_order));
+            m.mode_return = Page::Home;
             open(Page::Modes);
             return;
         }

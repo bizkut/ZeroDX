@@ -76,6 +76,7 @@ struct Model {
     std::deque<Message> rows;
     std::shared_ptr<const LabPreview> preview; // SSTV/WeatherFax rows received so far
     int mode_row = 0; // Modes page selection, index into mode_order
+    Page mode_return = Page::Home; // Modes page opened from Home, or from a running search (Radio/Decode)
     // Country filter for public Airspy and KiwiSDR receivers: ISO 3166-1
     // code, empty for all. Saved profiles and USB receivers are never hidden.
     std::string country;
