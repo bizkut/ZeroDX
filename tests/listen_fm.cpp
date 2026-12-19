@@ -242,6 +242,18 @@ void gaps() {
     require(threw, "WFM accepted a 48 kHz stream");
 }
 
+// The PS shows the RDS characters that match ASCII as themselves; the three
+// that differ ($ is the currency sign) and bytes above 0x7D stay escaped.
+void rds_characters() {
+    using namespace fm_signal;
+    require(ps_group("ZERODXFM", 0) == ze && ps_group("ZERODXFM", 2) == dx, "RDS block encoder disagrees with NRSC-4-A (0A groups)");
+    const std::string_view name = "BEN & [$";
+    std::vector<Group> groups;
+    for (int segment = 0; segment < 4; ++segment) groups.push_back(ps_group(name, segment));
+    const auto out = run({Demod::WFM, 98000000, 200000}, 250000, broadcast(250000, 3, groups));
+    require(has(out.status, "PI:6A42 PS:BEN & [\\x24"), "RDS punctuation escaped or currency sign shown as $");
+}
+
 void wfm() {
     for (int rate : {250000, 312500, 1024000}) {
         const auto out = run({Demod::WFM, 98000000, 200000}, rate, fm_signal::broadcast(rate, 3));
@@ -273,6 +285,7 @@ int main() try {
     adjacent_channel();
     squelch();
     gaps();
+    rds_characters();
     dc_spike();
     data_tap();
     wfm();

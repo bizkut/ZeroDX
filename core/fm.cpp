@@ -14,11 +14,12 @@ uint32_t syndrome(uint32_t block) {
 
 constexpr char hex[] = "0123456789ABCDEF";
 
-// Preserve bytes outside the plain display repertoire as escapes, rather than
-// pretending the RDS repertoire is ASCII or UTF-8.
+// The RDS basic character set (EN 50067 Annex E) matches ASCII from 0x20 to
+// 0x7D except 0x24 (currency sign), 0x5E (horizontal bar) and 0x60 (double
+// vertical bar). Those and all other bytes stay escapes, rather than
+// pretending the rest of the RDS repertoire is ASCII or UTF-8.
 void append_ps_byte(std::string& text, unsigned c) {
-    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-        c == ' ' || c == '.' || c == '-') {
+    if (c >= 0x20 && c <= 0x7D && c != 0x24 && c != 0x5E && c != 0x60) {
         text += static_cast<char>(c);
     } else {
         text += "\\x";

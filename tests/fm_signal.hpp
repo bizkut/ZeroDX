@@ -21,6 +21,21 @@ constexpr Group ro{0x1a90810, 0x0300408, 0x1a90bbc, 0x1493f42};
 constexpr Group dx{0x1a90810, 0x010099a, 0x388797c, 0x11160a8};
 constexpr Group fm{0x1a90810, 0x0300f7a, 0x1a90bbc, 0x119344b};
 
+// One 26-bit block: 16 data bits and their check word (generator 0x5B9)
+// XOR the block's offset word (A 0x0FC, B 0x198, C 0x168, D 0x1B4).
+inline uint32_t block(uint16_t data, uint32_t offset) {
+    uint32_t r = uint32_t(data) << 10;
+    for (int shift = 15; shift >= 0; --shift)
+        if (r & (1u << (shift + 10))) r ^= 0x5b9u << shift;
+    return uint32_t(data) << 10 | (r ^ offset);
+}
+// Group 0A segment `segment` of programme service name `ps` (8 bytes) for PI 6A42.
+inline Group ps_group(std::string_view ps, int segment) {
+    const auto at = size_t(2 * segment);
+    return {block(0x6A42, 0x0fc), block(uint16_t(0x0400 | segment), 0x198), block(0xE21E, 0x168),
+            block(uint16_t(uint8_t(ps[at]) << 8 | uint8_t(ps[at + 1])), 0x1b4)};
+}
+
 inline double impulse(double t) {
     const auto sinc = [](double x) {
         const double z = std::numbers::pi * x;
@@ -29,13 +44,13 @@ inline double impulse(double t) {
     return sinc(4 * t + .5) + sinc(4 * t - .5);
 }
 
-inline std::vector<IQ> broadcast(int rate, int repeats) {
+inline std::vector<IQ> broadcast(int rate, int repeats, std::vector<Group> groups = {ze, ro, dx, fm}) {
     std::vector<double> polarity;
     int encoded = 0;
     auto bit = [&](unsigned v) { encoded ^= v & 1; polarity.push_back(encoded ? -1 : 1); };
     for (int i = 12; i >= 0; --i) bit(0b1011100101101u >> i);
     for (int r = 0; r < repeats; ++r)
-        for (const auto& g : {ze, ro, dx, fm})
+        for (const auto& g : groups)
             for (auto block : g)
                 for (int i = 25; i >= 0; --i) bit(block >> i);
     constexpr int radius = 6, resolution = 256;
