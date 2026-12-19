@@ -64,7 +64,9 @@ struct Child {
             "--centerfreq", frequency.c_str(), "--output", "decoded:json:file:path=-", frequency.c_str(), nullptr};
         auto args=vdl ? vdl_args : hf_args;
         pid_t child;
-        int err=posix_spawnp(&child,args[0],&actions.value,nullptr,const_cast<char* const*>(args),environ);
+        const auto program=helper_path(args[0]);
+        if (program.empty()) throw std::runtime_error(std::string("Install ")+args[0]+" or replay a .jsonl export");
+        int err=posix_spawn(&child,program.c_str(),&actions.value,nullptr,const_cast<char* const*>(args),environ);
         if (err==ENOENT) throw std::runtime_error(std::string("Install ")+args[0]+" or replay a .jsonl export");
         require(err,args[0]);
         pid=child;
@@ -129,18 +131,26 @@ private:
 };
 }
 
-bool helper_installed(const char* name) {
+std::string helper_path(const char* name) {
+    // The package's own copy first (dumphfdl ships in /usr/lib/zerodx).
+    if (const std::string_view bundled = ZDX_HELPER_DIR; !bundled.empty()) {
+        const auto file = std::filesystem::path(bundled) / name;
+        if (access(file.c_str(), X_OK) == 0) return file.string();
+    }
     const char* path = std::getenv("PATH");
-    if (!path) return false;
+    if (!path) return {};
     for (std::string_view rest = path; !rest.empty();) {
         const auto colon = rest.find(':');
         const auto dir = rest.substr(0, colon);
-        if (!dir.empty() && access((std::filesystem::path(dir) / name).c_str(), X_OK) == 0) return true;
+        if (!dir.empty() && access((std::filesystem::path(dir) / name).c_str(), X_OK) == 0)
+            return (std::filesystem::path(dir) / name).string();
         if (colon == std::string_view::npos) break;
         rest.remove_prefix(colon + 1);
     }
-    return false;
+    return {};
 }
+
+bool helper_installed(const char* name) { return !helper_path(name).empty(); }
 
 struct HfdlLive::State {
     Sink sink;
