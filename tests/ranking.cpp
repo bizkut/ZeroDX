@@ -186,6 +186,14 @@ void policy_and_limits() {
     spy.bandwidth = 6000;
     require(rank({}, {spy}, {}, noon).empty(), "insufficient advertised Spy IQ bandwidth entered AUTO");
     spy.bandwidth = 0;
+    // A live window a restricted server reports narrows its directory
+    // coverage: 20 m FT8 still fits, RTTY's 14.080 MHz no longer does.
+    Receiver wide{.source = Source::Spy, .id = "spy:wide", .low = 10'000, .high = 30'000'000};
+    require(!rank({.mode = Mode::RTTY, .dial = 14'080'000}, {wide}, {}, noon).empty(), "unrestricted Spy refused RTTY");
+    limit_to_window(wide, 14'060'000, 14'078'000);
+    require(!rank({.dial = ft8_20m}, {wide}, {}, noon).empty(), "live window refused a dial inside it");
+    require(rank({.mode = Mode::RTTY, .dial = 14'080'000}, {wide}, {}, noon).empty() &&
+            rank({.mode = Mode::RTTY}, {wide}, {}, noon).empty(), "live window allowed RTTY outside it");
     spy.available = false;
     require(rank({.dial = ft8_20m, .locked = spy.id}, {spy}, {}, noon).empty(), "LOCK bypassed availability");
 

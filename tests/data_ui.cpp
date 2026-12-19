@@ -164,6 +164,10 @@ int main(int argc,char** argv) try {
           "switch to WeatherFax kept the RTTY tone or failed");
     until([&]{return s.status==Status::Finished || s.status==Status::Failed;},"WeatherFax replay did not end",40s);
     check(s.status==Status::Finished,"WeatherFax replay failed after the RTTY tone");
+    // A still opens the mode list once the session has ended.
+    const auto shown=m.page;
+    keys("a"); check(m.page==Page::Modes,"A after a finished session did not open the mode list");
+    keys("\033"); check(m.page==shown,"Esc did not return to the page A came from");
     keys("k");
     // A WeatherFax recording: the picture shows on the decode page while it
     // arrives and the finished chart is saved to images/.

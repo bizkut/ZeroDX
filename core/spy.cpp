@@ -100,7 +100,8 @@ float sample(std::span<const uint8_t> bytes, size_t width, size_t i, float scale
 }
 } // namespace
 
-void receive_spy(const std::string& host, int port, uint32_t center_hz, IqSink sink, int min_rate, bool exclusive) {
+void receive_spy(const std::string& host, int port, uint32_t center_hz, IqSink sink, int min_rate, bool exclusive,
+                 const SpyWindow& window) {
     Tcp tcp(host, port);
     std::array<uint8_t, 18> greeting{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'Z', 'e', 'r', 'o', 'D', 'X'};
     put_word(greeting, 0, hello);
@@ -143,6 +144,7 @@ void receive_spy(const std::string& host, int port, uint32_t center_hz, IqSink s
         }
     }
     if (!rate || !sync) throw std::runtime_error("incomplete SpyServer handshake");
+    if (window && !sync->control) window(sync->min_center, sync->max_center);
     check_window(*sync, center_hz);
     if (exclusive && !sync->control) throw std::runtime_error("SpyServer control unavailable");
     // Only an exclusively held public receiver can be restored safely.

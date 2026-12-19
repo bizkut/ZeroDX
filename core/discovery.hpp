@@ -32,6 +32,13 @@ struct Receiver {
     int itu_region = 0;
     std::string device; // SpyServer deviceType, e.g. "AirspyHF+"
 };
+constexpr int usb_high = 3100; // Kiwi audio and UsbDemod use 100..3100 Hz above the dial.
+// A restricted SpyServer allows IQ centers (the dial) only in this range;
+// dial plus audio must fit the receiver's limits.
+inline void limit_to_window(Receiver& r, int64_t min_center, int64_t max_center) {
+    r.low = std::max(r.low, min_center);
+    r.high = std::min(r.high, max_center + usb_high);
+}
 // Airspy HF+ servers advertise 0-1.7 GHz; the hardware tunes up to 31 MHz
 // and 60-260 MHz only.
 inline bool tunable(const Receiver& r, int64_t low, int64_t high) {

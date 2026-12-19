@@ -123,6 +123,7 @@ void Controller::merge() {
         if (r.public_directory && !m.country.empty() && r.region != m.country) return;
         if (!ids.insert(r.id).second) return;
         r.favorite = store.get("favorite:" + r.id, r.favorite ? "1" : "0") == "1";
+        if (const auto w = spy_windows.find(r.id); w != spy_windows.end()) limit_to_window(r, w->second.first, w->second.second);
         m.receivers.push_back(std::move(r));
     };
     auto attached = local;
@@ -243,6 +244,8 @@ void Controller::switch_mode(Mode mode) {
             change(s.begin(m.controls, std::move(pairs), Clock::now()));
             return;
         }
+        // E.g. a restricted SpyServer whose window excludes the new mode's dials.
+        notify(current->receiver.name + " can't tune " + label(mode) + ". Finding another receiver");
     }
     start();
 }
@@ -386,6 +389,13 @@ void Controller::dispatch(RadioEvent event) {
         change(s.failed(event.generation, event.error, now));
         break;
     case RadioEvent::Scan: return; // Scans run only from Listen
+    case RadioEvent::Window: {
+        // Later searches and mode switches skip dials this server refuses.
+        spy_windows[pair.receiver.id] = {event.low, event.high};
+        for (auto& r : m.receivers)
+            if (r.id == pair.receiver.id) limit_to_window(r, event.low, event.high);
+        return;
+    }
     }
     dirty = true;
 }
@@ -669,9 +679,10 @@ void Controller::handle(int c) {
     }
     if (m.page==Page::Radio && c=='v') { probe_signal(); return; }
     // A on the waterfall: pick another mode and restart in it.
-    if ((m.page==Page::Radio || m.page==Page::Decode) && c=='a' && (s.active() || m.waiting)) {
+    // Also after a failed or finished session, while its receiver is shown.
+    if ((m.page==Page::Radio || m.page==Page::Decode) && c=='a' && (s.active() || m.waiting || s.current())) {
         if (m.dx.hunter.active()) { notify("DX Hunter is pinned. K to stop."); return; }
-        const auto mode = s.active() ? s.request.mode : m.controls.mode;
+        const auto mode = s.current() ? s.request.mode : m.controls.mode;
         m.mode_row = int(std::ranges::find(mode_order, mode) - std::begin(mode_order));
         m.mode_return = m.page;
         open(Page::Modes);
@@ -691,7 +702,8 @@ void Controller::handle(int c) {
                 change(s.cancel());
             }
             open(Page::Home);
-        } else open((s.active() || m.waiting) ? Page::Radio : Page::Home);
+        } else if (m.page == Page::Modes) open(m.mode_return);
+        else open((s.active() || m.waiting) ? Page::Radio : Page::Home);
         return;
     }
     if (m.page == Page::Dial || m.page == Page::Host) { edit(c); return; }
@@ -735,7 +747,6 @@ void Controller::handle(int c) {
         if (delta) m.mode_row = wrap(m.mode_row, delta, std::size(mode_order));
         if (c == 13 && m.mode_return != Page::Home) switch_mode(mode_order[m.mode_row]);
         else if (c == 13) { r.mode = mode_order[m.mode_row]; r.dial = 0; open(Page::Home); }
-        if (c == 27) open(m.mode_return);
         return;
     }
     if (m.page == Page::Country) {

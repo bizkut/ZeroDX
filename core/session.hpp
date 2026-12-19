@@ -14,6 +14,8 @@ struct SessionHooks {
     std::function<bool(uint32_t seq, double rate, std::span<const IQ> iq)> iq;
     // Listening only: the data tap (see DataTap); first marks a new segment.
     std::function<bool(int64_t tick, std::span<const int16_t> pcm, bool first)> data;
+    // SpyServer without control: the IQ center range it allows right now.
+    std::function<void(uint32_t min_center, uint32_t max_center)> window;
 };
 // Synchronous; caller runs on a worker. Release all resources before returning.
 // Returns normally on stop, sink false or replay EOF. Throws on connection/IO error.

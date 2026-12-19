@@ -6,6 +6,7 @@
 #include "src/platform/system_volume.hpp"
 #include "src/reactive/subjects.h"
 #include <future>
+#include <map>
 
 namespace zdx {
 struct Launch {
@@ -86,6 +87,9 @@ private:
     void country_open();
     void switch_mode(Mode mode);
     std::vector<Receiver> local;
+    // Live IQ windows restricted SpyServers reported this run, by receiver
+    // id; applied over the directory's (possibly stale) coverage.
+    std::map<std::string, std::pair<int64_t, int64_t>> spy_windows;
     std::future<std::array<Directory, 2>> fetching; // Airspy, KiwiSDR
     std::future<std::vector<Receiver>> enumerating;
     std::stop_source cancel_fetch;

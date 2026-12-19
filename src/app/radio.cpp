@@ -150,6 +150,13 @@ struct Radio::Impl {
                 std::lock_guard guard(mutex);
                 publish({RadioEvent::Status, id, 0, {}, {}, {}, std::string(text)});
             };
+            hooks.window = [&](uint32_t low, uint32_t high) {
+                RadioEvent event{RadioEvent::Window, id};
+                event.low = low;
+                event.high = high;
+                std::lock_guard guard(mutex);
+                publish(std::move(event));
+            };
             try {
                 if (digital && vhf_data(*digital) && job.pair.receiver.source!=Source::Replay)
                     run_listen(job.pair.receiver,*data_tuning(*digital,job.pair.dial),std::move(hooks),stop,&squelch,tap);

@@ -213,7 +213,7 @@ private:
         if (receiver.source == Source::KiwiIQ || receiver.source == Source::Kiwi) {
             receive_kiwi_iq(kiwi_config(), iq_sink);
         } else if (receiver.source == Source::Spy) {
-            receive_spy(host, port(5555), dial, iq_sink);
+            receive_spy(host, port(5555), dial, iq_sink, 12000, false, hooks_.window);
         } else {
             auto rtl = receiver.rtl;
             const auto tuned = int64_t(dial) + receiver.offset;

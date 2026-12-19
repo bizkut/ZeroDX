@@ -32,7 +32,7 @@ inline hf::Kind lab_kind(Mode mode) {
     }
 }
 struct RadioEvent {
-    enum Kind { Audio, Gap, Signal, Decode, End, Error, Scan, Status, Image, Frame } kind;
+    enum Kind { Audio, Gap, Signal, Decode, End, Error, Scan, Status, Image, Frame, Window } kind;
     uint64_t generation;
     int64_t tick = 0;
     Messages messages;
@@ -42,6 +42,7 @@ struct RadioEvent {
     std::optional<hf::Report> report; // Decode from a data mode: the checked report behind the row
     std::shared_ptr<const LabPreview> preview; // Image: rows received so far
     std::shared_ptr<const hf::Image> frame;    // Frame: a finished (or interrupted) picture
+    int64_t low = 0, high = 0; // Window: a restricted SpyServer's allowed IQ center range, Hz
 };
 
 struct SignalWindow {

@@ -299,7 +299,10 @@ private:
                 return iq(seq, rate, timestamp(samples.size(), rate), samples);
             };
             if (opt_.command == "kiwi-iq") receive_kiwi_iq(cfg, sink);
-            else if (opt_.command == "spy") receive_spy(opt_.source, opt_.port, opt_.frequency, sink);
+            else if (opt_.command == "spy")
+                receive_spy(opt_.source, opt_.port, opt_.frequency, sink, 12000, false, [](uint32_t low, uint32_t high) {
+                    std::cerr << "SpyServer tuning window " << low << "-" << high << " Hz\n";
+                });
             else if (opt_.command == "rtl_tcp") receive_rtl_tcp(opt_.source, opt_.port, opt_.rtl, sink);
             else receive_usb(opt_.source, opt_.rtl, sink);
         }

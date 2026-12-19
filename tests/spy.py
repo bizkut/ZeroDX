@@ -116,3 +116,5 @@ for case in ['restricted', 'unconfirmed', 'oversized', 'valid', 'decode', 'airsp
     else:
         diagnostic = {'restricted': 'restricted', 'unconfirmed': 'confirm', 'oversized': 'oversized'}[case]
         assert proc.returncode == 1 and diagnostic in err and 'slot_ms=' not in err, err
+    if case == 'restricted':  # the live window reaches the caller before the refusal
+        assert 'tuning window 14060000-14070000 Hz' in err, err

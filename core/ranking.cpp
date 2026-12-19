@@ -126,7 +126,6 @@ constexpr int window_half_life = 3 * 60 * 60;
 constexpr int history_age = 2 * day;
 constexpr int cooldown = 60;
 constexpr double minimum_activity = 1. / 16;
-constexpr int usb_high = 3100; // Kiwi audio and UsbDemod use 100..3100 Hz.
 
 enum class Light { Unknown, Day, Night };
 
