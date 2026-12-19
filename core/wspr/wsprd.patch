@@ -1,0 +1,343 @@
+--- a/wsprd/wsprd.c
++++ b/wsprd/wsprd.c
+@@ -33,6 +33,7 @@
+ 
+ #include <math.h>
+ #include <stdint.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <fftw3.h>
+@@ -41,7 +42,6 @@
+ #include "./fano.h"
+ #include "./nhash.h"
+ #include "./wsprd_utils.h"
+-#include "./wsprsim_utils.h"
+ #include "./metric_tables.h"
+ 
+ static int cand_snr_desc(const void *a, const void *b) {
+@@ -78,9 +78,6 @@
+ */
+ #define PATIENCE FFTW_ESTIMATE
+ 
+-fftwf_plan PLAN;
+-int32_t printdata = 0;
+-
+ uint8_t pr3vector[NSYM] = {
+     1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0,
+     0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1,
+@@ -130,7 +127,7 @@
+           f2sum = 0.0;
+ 
+     int   best_shift = 0;
+-    static float fplast = -10000.0;
++    float fplast = -10000.0;
+     float syncmax = -1e30;
+ 
+     if (mode == 0) {
+@@ -246,7 +243,11 @@
+             fsum  += fsymb[i] / NSYM;
+             f2sum += fsymb[i] * fsymb[i] / NSYM;
+         }
+-        float fac = sqrt(f2sum - fsum * fsum);
++        float fac = sqrtf(f2sum - fsum * fsum);
++        if (!(fac > 0.0f)) {
++            memset(symbols, 128, NSYM);
++            return;
++        }
+         for (int i = 0; i < NSYM; i++) {
+             fsymb[i] = symfac * fsymb[i] / fac;
+             if (fsymb[i] > 127) fsymb[i] = 127.0;
+@@ -313,7 +314,7 @@
+ 
+ 
+ /* Subtract the coherent component of a signal */
+-void subtract_signal2(float *id,
++int subtract_signal2(float *id,
+                       float *qd,
+                       long np,
+                       float f0,
+@@ -322,11 +323,13 @@
+                       const unsigned char *channel_symbols) {
+ 
+     float phi = 0.0;
+-    const int nfilt = 360;  // nfilt must be even number.
++    enum { nfilt = 360 };  // nfilter must be even.
+ 
+-    float refi[SIGNAL_SAMPLES] = {0}, refq[SIGNAL_SAMPLES] = {0},
+-          ci[SIGNAL_SAMPLES]   = {0}, cq[SIGNAL_SAMPLES]   = {0},
+-          cfi[SIGNAL_SAMPLES]  = {0}, cfq[SIGNAL_SAMPLES]  = {0};
++    float (*work)[SIGNAL_SAMPLES] = calloc(6, sizeof(*work));
++    if (!work)
++        return -1;
++    float *refi = work[0], *refq = work[1], *ci = work[2], *cq = work[3],
++          *cfi = work[4], *cfq = work[5];
+ 
+     /******************************************************************************
+      Measured signal:                    s(t)=a(t)*exp( j*theta(t) )
+@@ -409,11 +412,11 @@
+             qd[k] = qd[k] - (cfi[j] * refq[i] + cfq[j] * refi[i]) / norm;
+         }
+     }
+-    return;
++    free(work);
++    return 0;
+ }
+ 
+-
+-int wspr_decode(float  *idat, 
++int wspr_decode(float  *idat,  
+                 float  *qdat, 
+                 int    samples,
+                 struct decoder_options options, 
+@@ -472,51 +475,29 @@
+         mettab[1][i] = roundf(10.0 * (metric_tables[2][255 - i] - bias));
+     }
+ 
+-    /* Setup/Load hash tables */
+-    FILE  *fhash;
+-    int   nh;
+-    char  hashtab[HASHTAB_SIZE * HASHTAB_ENTRY_LEN] = {0};
+-    char  loctab[HASHTAB_SIZE * LOCTAB_ENTRY_LEN] = {0};
++    /* Keep callsign hashes local to this slot, with no working-directory I/O. */
++    char *hashtab = calloc(HASHTAB_SIZE, HASHTAB_ENTRY_LEN + LOCTAB_ENTRY_LEN);
++    char *loctab = hashtab ? hashtab + HASHTAB_SIZE * HASHTAB_ENTRY_LEN : NULL;
++    fftwf_complex *fftin = fftwf_alloc_complex(FFT_SIZE);
++    fftwf_complex *fftout = fftwf_alloc_complex(FFT_SIZE);
++    fftwf_plan plan = NULL;
+ 
+-    if (options.usehashtable) {
+-        char line[80], hcall[12], hgrid[5];;
+-        if ((fhash = fopen("hashtable.txt", "r+"))) {
+-            while (fgets(line, sizeof(line), fhash) != NULL) {
+-                hgrid[0] = '\0';
+-                sscanf(line, "%d %s %s", &nh, hcall, hgrid);
+-                if (nh >= 0 && nh < HASHTAB_SIZE) {
+-                    snprintf(hashtab + nh * HASHTAB_ENTRY_LEN, HASHTAB_ENTRY_LEN, "%s", hcall);
+-                    if (strlen(hgrid) > 0) snprintf(loctab + nh * LOCTAB_ENTRY_LEN, LOCTAB_ENTRY_LEN, "%s", hgrid);
+-                }
+-            }
+-            fclose(fhash);
+-        }
+-    }
++    /* Only one complete spectrum frame is computed for each step. */
++    const int blocks = (samples - FFT_SIZE) / 128 + 1;
++    float (*ps)[blocks] = malloc(sizeof(float[FFT_SIZE][blocks]));
++    int status = -1;
++    if (!hashtab || !fftin || !fftout || !ps)
++        goto cleanup;
++    plan = fftwf_plan_dft_1d(FFT_SIZE, fftin, fftout, FFTW_FORWARD, PATIENCE);
++    if (!plan)
++        goto cleanup;
+ 
+-    /* FFT buffer */
+-    fftwf_complex *fftin, *fftout;
+-    fftin  = (fftwf_complex *)fftwf_malloc(sizeof(fftwf_complex) * FFT_SIZE);
+-    fftout = (fftwf_complex *)fftwf_malloc(sizeof(fftwf_complex) * FFT_SIZE);
+-    PLAN   = fftwf_plan_dft_1d(FFT_SIZE, fftin, fftout, FFTW_FORWARD, PATIENCE);
+-
+-    /* Recover FFTW optimization settings */
+-    FILE *fp_fftw_wisdom_file;
+-    if ((fp_fftw_wisdom_file = fopen("fftw_wisdom.dat", "r"))) {  // Open FFTW wisdom
+-        fftwf_import_wisdom_from_file(fp_fftw_wisdom_file);
+-        fclose(fp_fftw_wisdom_file);
+-    }
+-
+     /* Hann function */
+     float hann[FFT_SIZE];
+     for (int i = 0; i < FFT_SIZE; i++) {
+         hann[i] = sinf(0.006147931 * i);
+     }
+ 
+-    /* FFT output alloc */
+-    const int blocks = 4 * floor(samples / FFT_SIZE) - 1;
+-    float ps[FFT_SIZE][blocks];
+-    memset(ps, 0.0, sizeof(float) * FFT_SIZE * blocks);
+-
+     /* Main loop starts here */
+     for (int ipass = 0; ipass < options.npasses; ipass++) {
+         if (ipass == 1 && uniques == 0)
+@@ -541,7 +522,7 @@
+                 fftin[j][1] = qdat[k] * hann[j];
+             }
+ 
+-            fftwf_execute(PLAN);
++            fftwf_execute(plan);
+ 
+             /* Recover frequencies */
+             for (int j = 0; j < FFT_SIZE; j++) {
+@@ -581,6 +562,8 @@
+ 
+         // Noise level of spectrum is estimated as 123/411= 30'th percentile
+         float noise_level = tmpsort[122];
++        if (!(noise_level > 0.0f))
++            break;
+ 
+         /* Renormalize spectrum so that (large) peaks represent an estimate of snr.
+          * We know from experience that threshold snr is near -7dB in wspr bandwidth,
+@@ -632,10 +615,10 @@
+ 
+         /* Make coarse estimates of shift (DT), freq, and drift
+          * Look for time offsets up to +/- 8 symbols (about +/- 5.4 s) relative
+-           to nominal start time, which is 2 seconds into the file
+-         * Calculates shift relative to the beginning of the file
+-         * Negative shifts mean that signal started before start of file
+-         * The program prints DT = shift-2 s
++           to the nominal start time, which is 1 second into a UTC-aligned slot.
++         * Calculates shift relative to the beginning of the slot
++         * Negative shifts mean that signal started before start of slot
++         * Report DT relative to nominal WSPR transmission start (shift-1 s)
+          * Shifts that cause sync vector to fall off of either end of the data
+            vector are accommodated by "partial decoding", such that missing
+            symbols produce a soft-decision symbol value of 128
+@@ -654,7 +637,7 @@
+                         for (int k = 0; k < NSYM; k++) {  // Sum over symbols
+                             int ifd = ifr + ((float)k - (float)NBITS) / (float)NBITS * ((float)idrift) / DF;
+                             int kindex = k0 + 2 * k;
+-                            if (kindex < blocks) {
++                            if (kindex >= 0 && kindex < blocks) {
+                                 float p0 = sqrtf(ps[ifd - 3][kindex]);
+                                 float p1 = sqrtf(ps[ifd - 1][kindex]);
+                                 float p2 = sqrtf(ps[ifd + 1][kindex]);
+@@ -778,20 +761,9 @@
+                 // sanity checks on grid and power, and return
+                 // call_loc_pow string and also callsign (for de-duping).
+                 int32_t noprint = unpk_(message, hashtab, loctab, call_loc_pow, call, loc, pwr, callsign);
+-                if (options.subtraction && (ipass == 0) && !noprint) {
+-                    unsigned char channel_symbols[NSYM];
++                if (noprint || !strcmp(loc, "A000AA"))
++                    continue;
+ 
+-                    if (get_wspr_channel_symbols(call_loc_pow, hashtab, loctab, channel_symbols)) {
+-                        subtract_signal2(idat, qdat, samples, freq, shift, drift, channel_symbols);
+-                    } else {
+-                        break;
+-                    }
+-                }
+-
+-                // Avoid this incorrect pattern
+-                if (!strcmp(loc, "A000AA"))
+-                    break;
+-
+                 // Remove dupes (same callsign and freq within 3 Hz)
+                 int32_t dupe = 0;
+                 for (i = 0; i < uniques; i++) {
+@@ -799,7 +771,21 @@
+                         dupe = 1;
+                 }
+ 
+-                if (!dupe) {
++                if (!dupe && uniques < MAX_UNIQUES) {
++                    if (options.subtraction && ipass == 0) {
++                        /* Re-encode the Fano payload directly, including unresolved
++                           callsign hashes, instead of parsing the rendered message. */
++                        unsigned char coded[sizeof(decdata) * 16], idx[NSYM], channel_symbols[NSYM];
++                        encode(coded, decdata, sizeof(decdata));
++                        for (int k = 0; k < NSYM; k++)
++                            idx[k] = k;
++                        deinterleave(idx);
++                        for (int k = 0; k < NSYM; k++)
++                            channel_symbols[idx[k]] = 2 * coded[k] + pr3vector[idx[k]];
++                        if (subtract_signal2(idat, qdat, samples, freq, shift + ii, drift, channel_symbols))
++                            goto cleanup;
++                    }
++
+                     snprintf(allcalls[uniques], sizeof(allcalls[0]), "%s", callsign);
+                     allfreqs[uniques] = freq;
+                     uniques++;
+@@ -809,7 +795,7 @@
+ 
+                     decodes[uniques - 1].sync   = candidates[j].sync;
+                     decodes[uniques - 1].snr    = candidates[j].snr;
+-                    decodes[uniques - 1].dt     = shift * DT - 2.0;
++                    decodes[uniques - 1].dt     = shift * DT - 1.0;
+                     decodes[uniques - 1].freq   = freq_print;
+                     decodes[uniques - 1].drift  = drift;
+                     decodes[uniques - 1].cycles = cycles;
+@@ -828,28 +814,14 @@
+ 
+     /* Return number of spots to the calling fct */
+     *n_results = uniques;
++    status = 0;
+ 
++cleanup:
++    if (plan)
++        fftwf_destroy_plan(plan);
+     fftwf_free(fftin);
+     fftwf_free(fftout);
+-
+-    if ((fp_fftw_wisdom_file = fopen("fftw_wisdom.dat", "w"))) {
+-        fftwf_export_wisdom_to_file(fp_fftw_wisdom_file);
+-        fclose(fp_fftw_wisdom_file);
+-    }
+-
+-    fftwf_destroy_plan(PLAN);
+-
+-    if (options.usehashtable) {
+-        fhash = fopen("hashtable.txt", "w");
+-        if (fhash) {
+-            for (int i = 0; i < HASHTAB_SIZE; i++) {
+-                if (strncmp(hashtab + i * HASHTAB_ENTRY_LEN, "\0", 1) != 0) {
+-                    fprintf(fhash, "%5d %s %s\n", i, hashtab + i * HASHTAB_ENTRY_LEN, loctab + i * LOCTAB_ENTRY_LEN);
+-                }
+-            }
+-            fclose(fhash);
+-        }
+-    }
+-
+-    return 0;
++    free(ps);
++    free(hashtab);
++    return status;
+ }
+--- a/wsprd/wsprd.h
++++ b/wsprd/wsprd.h
+@@ -96,7 +96,7 @@
+                      int   shift,
+                      float drift,
+                      const unsigned char *channel_symbols);
+-void subtract_signal2(float *id,
++int subtract_signal2(float *id,
+                       float *qd,
+                       long np,
+                       float f0,
+--- a/wsprd/wsprd_utils.c
++++ b/wsprd/wsprd_utils.c
+@@ -150,8 +150,8 @@
+ }
+ 
+ int unpackpfx(int32_t nprefix, char *call) {
+-    char nc, pfx[4] = {'\0'}, tmpcall[13];
+-    int i;
++    char pfx[4] = {'\0'}, tmpcall[13];
++    int i, nc;
+     int32_t n;
+ 
+     snprintf(tmpcall, sizeof(tmpcall), "%s", call);
+@@ -232,8 +232,6 @@
+     unpack50(message, &n1, &n2);
+     if (!unpackcall(n1, callsign))
+         return 1;
+-    if (!unpackgrid(n2, grid))
+-        return 1;
+     int ntype = (n2 & 127) - 64;
+     callsign[12] = 0;
+     grid[4] = 0;
+@@ -251,6 +249,8 @@
+     if ((ntype >= 0) && (ntype <= 62)) {
+         int nu = ntype % 10;
+         if (nu == 0 || nu == 3 || nu == 7) {
++            if (!unpackgrid(n2, grid))
++                return 1;
+             ndbm = ntype;
+             snprintf(cdbm, sizeof(cdbm), "%02d", ndbm);
+             snprintf(call_loc_pow, 23, "%s %s %s", callsign, grid, cdbm);
+@@ -308,6 +308,8 @@
+         // I don't know what to do with these... They show up as "A000AA" grids.
+         if (ntype == -64) 
+             noprint = 1;
++    } else {
++        noprint = 1;
+     }
+     return noprint;
+ }

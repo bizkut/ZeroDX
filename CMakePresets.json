@@ -1,0 +1,45 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "cp0-native",
+      "displayName": "Cardputer Zero native ARM64 Linux",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_INSTALL_PREFIX": "/usr",
+        "USE_DESKTOP": "OFF",
+        "ZDX_BUILD_CLI": "OFF",
+        "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "darwin-arm64",
+      "displayName": "Apple Silicon desktop",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "USE_DESKTOP": "ON",
+        "ZDX_BUILD_CLI": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cp0-native", "configurePreset": "cp0-native" },
+    { "name": "darwin-arm64", "configurePreset": "darwin-arm64" }
+  ],
+  "packagePresets": [
+    {
+      "name": "cp0-native-deb",
+      "configurePreset": "cp0-native",
+      "generators": [ "DEB" ],
+      "packageDirectory": "${sourceDir}/dist"
+    }
+  ]
+}

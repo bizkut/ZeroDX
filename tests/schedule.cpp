@@ -1,0 +1,174 @@
+#include "core/schedule.hpp"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
+
+namespace {
+using zdx::Schedule;
+
+void require(bool ok, const char* failure) {
+    if (!ok) throw std::runtime_error(failure);
+}
+
+int64_t utc(int y, unsigned m, unsigned d, int hh = 0, int mm = 0, int ss = 0) {
+    using namespace std::chrono;
+    return (sys_days(year(y) / m / d) + hours(hh) + minutes(mm) + seconds(ss)).time_since_epoch().count();
+}
+
+bool has(const Schedule& schedule, int hz, int64_t time, std::string_view station) {
+    return std::ranges::any_of(schedule.likely(hz, time), [=](const auto& match) {
+        return match.station == station && match.hz == hz;
+    });
+}
+
+struct TempDirectory {
+    std::filesystem::path path;
+    TempDirectory() {
+        auto pattern = (std::filesystem::temp_directory_path() / "zdx-schedule-XXXXXX").string();
+        require(mkdtemp(pattern.data()) != nullptr, "cannot create temporary schedule directory");
+        path = pattern;
+    }
+    ~TempDirectory() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+void write(const std::filesystem::path& root, std::string_view text) {
+    std::ofstream out(root / "schedules.json", std::ios::binary);
+    out << text;
+    out.close();
+    require(static_cast<bool>(out), "cannot write fixture schedule");
+}
+
+constexpr std::string_view overnight = R"({
+    "hz":6070000,"service":"Broadcast","station":"Night Radio",
+    "from":"2024-03-01","until":"2024-03-02","weekdays":[4,5,6],"start":"23:50","end":"00:10"
+})";
+constexpr std::string_view leap_day = R"({
+    "hz":518000,"service":"NAVTEX","station":"Leap station",
+    "from":"2024-02-29","until":"2024-03-02","weekdays":[4],"start":"00:00","end":"24:00"
+})";
+constexpr std::string_view old_sunday = R"({
+    "hz":9101000,"service":"WeatherFax","station":"Old Sunday",
+    "from":"1969-12-28","until":"1969-12-29","weekdays":[7],"start":"23:59","end":"00:01"
+})";
+
+std::string catalog(std::string_view source, std::string_view rows) {
+    return std::string(R"({"source":")") + std::string(source) + R"(","version":"r2","updated":"2024-02-29","rows":[)" +
+           std::string(rows) + "]}";
+}
+
+std::string file(std::string_view catalogs) {
+    return std::string(R"({"schema":1,"catalogs":[)") + std::string(catalogs) + "]}\n";
+}
+
+void builtins(const std::filesystem::path& root) {
+    const Schedule schedule(root);
+    require(schedule.warning.empty(), "missing optional schedule is not an error");
+    const auto midnight = utc(2026, 12, 18);
+    require(has(schedule, 5000000, midnight, "WWV") && has(schedule, 5000000, midnight, "WWVH"),
+            "shared time-standard channel should report both NIST stations");
+    require(has(schedule, 25000000, midnight, "WWV") && !has(schedule, 25000000, midnight, "WWVH"),
+            "25 MHz belongs to WWV, not WWVH");
+    require(has(schedule, 2500000, midnight, "BPM") && !has(schedule, 2500000, midnight + 3600, "BPM") &&
+            has(schedule, 2500000, midnight + 7 * 3600 + 30 * 60, "BPM"), "BPM UTC window");
+    require(has(schedule, 7850000, utc(2026, 6, 21, 23, 59, 59), "CHU") &&
+            schedule.likely(7850000, utc(2026, 6, 22)).empty(), "retired station matched as active");
+
+    require(has(schedule, 14100000, midnight - 1, "YV5B") &&
+            has(schedule, 14100000, midnight + 9, "4U1UN") &&
+            has(schedule, 14100000, midnight + 10, "VE8AT") &&
+            has(schedule, 14100000, midnight + 180, "4U1UN"), "beacon slot or cycle boundary");
+    require(has(schedule, 18110000, midnight, "YV5B") &&
+            has(schedule, 18110000, midnight + 10, "4U1UN") &&
+            has(schedule, 28200000, midnight + 40, "4U1UN"), "beacon band phase");
+    require(schedule.likely(14100001, midnight).empty(), "nearby frequency is not the scheduled carrier");
+    require(has(schedule,518000,midnight+599,"Nominal B1 slot A") &&
+            has(schedule,490000,midnight+600,"Nominal B1 slot B") &&
+            has(schedule,4209500,midnight+14399,"Nominal B1 slot X") &&
+            has(schedule,518000,midnight+14400,"Nominal B1 slot A"),"NAVTEX slot boundary or band");
+    require(has(schedule,5505000,midnight,"Shannon") && has(schedule,7646000,midnight,"DDH7"),
+            "aviation and marine broadcast frequency");
+}
+
+void imports(const std::filesystem::path& root) {
+    write(root, file(catalog("Experimental feeds", std::string(overnight) + "," + std::string(leap_day) + "," +
+                             std::string(old_sunday)) + "," + catalog("Second: feed", overnight)));
+    const Schedule schedule(root);
+    require(schedule.warning.empty(), "valid import rejected");
+    const auto source = std::ranges::find(schedule.catalogs, "Experimental feeds", &zdx::CatalogInfo::name);
+    require(source != schedule.catalogs.end() && source->version == "r2" && source->updated == utc(2024, 2, 29) &&
+            source->entries == 3, "import lost catalog provenance");
+    require(!has(schedule, 6070000, utc(2024, 3, 1, 0, 5), "Night Radio"),
+            "overnight broadcast cannot start before effective interval");
+    require(!has(schedule, 6070000, utc(2024, 3, 1, 23, 49, 59), "Night Radio"), "broadcast matched before start");
+    const auto at_start = schedule.likely(6070000, utc(2024, 3, 1, 23, 50));
+    require(at_start.size() == 1 && at_start.front().station == "Night Radio" && at_start.front().service == "Broadcast",
+            "start inclusive; duplicate source must not duplicate station");
+    require(has(schedule, 6070000, utc(2024, 3, 2), "Night Radio") &&
+            has(schedule, 6070000, utc(2024, 3, 2, 0, 9, 59), "Night Radio"), "overnight uses start weekday and date");
+    require(!has(schedule, 6070000, utc(2024, 3, 2, 0, 10), "Night Radio") &&
+            !has(schedule, 6070000, utc(2024, 3, 2, 23, 50), "Night Radio") &&
+            !has(schedule, 6070000, utc(2024, 3, 7, 23, 55), "Night Radio"), "end-exclusive or expired row matched");
+    require(has(schedule, 518000, utc(2024, 2, 29), "Leap station") &&
+            has(schedule, 518000, utc(2024, 2, 29, 23, 59, 59), "Leap station") &&
+            !has(schedule, 518000, utc(2024, 3, 1), "Leap station"), "weekday filtering or 24:00 boundary");
+    require(has(schedule, 9101000, utc(1969, 12, 29), "Old Sunday") &&
+            !has(schedule, 9101000, utc(1969, 12, 29, 0, 1), "Old Sunday"), "pre-epoch UTC weekday wrap");
+}
+
+void invalid(const std::filesystem::path& root) {
+    const auto valid = file(catalog("Test catalog", overnight));
+    const auto expect_rejected = [&](std::string_view text) {
+        write(root, text);
+        const Schedule loaded(root);
+        require(!loaded.warning.empty(), "invalid schedule not reported");
+        require(std::ranges::find(loaded.catalogs, "Test catalog", &zdx::CatalogInfo::name) == loaded.catalogs.end() &&
+                loaded.likely(6070000, utc(2024, 3, 1, 23, 55)).empty(), "invalid import was not atomic");
+        require(has(loaded, 20000000, utc(2024, 3, 1), "WWV"), "invalid import removed built-ins");
+    };
+    const auto reject_change = [&](std::string_view before, std::string_view after) {
+        std::string broken = valid;
+        const auto pos = broken.find(before);
+        require(pos != std::string::npos, "missing fixture replacement");
+        broken.replace(pos, before.size(), after);
+        expect_rejected(broken);
+    };
+    expect_rejected("");
+    expect_rejected(valid + "{}");
+    expect_rejected(file(catalog("Test catalog", overnight) + "," + catalog("Bad catalog", "{}")));
+    reject_change(R"("schema":1)", R"("schema":2)");
+    reject_change(R"("hz":6070000)", R"("hz":6070000.0)");
+    reject_change(R"("hz":6070000)", R"("hz":0)");
+    reject_change(R"("hz":6070000)", R"("hz":2147483648)");
+    reject_change(R"("hz":6070000)", R"("hz":123,"hz":6070000)");
+    reject_change(R"("hz":6070000)", R"("hz\u0000extra":6070000)");
+    reject_change(R"("hz":6070000)", R"("unknown":6070000)");
+    reject_change("2024-02-29", "2023-02-29");
+    reject_change("2024-03-02", "2024-03-01");
+    reject_change("23:50", "24:00");
+    reject_change("00:10", "23:50");
+    reject_change("00:10", "00:60");
+    reject_change("[4,5,6]", "[4,4]");
+    reject_change("[4,5,6]", "[0]");
+    reject_change("[4,5,6]", "[]");
+    reject_change("Night Radio", " ");
+    reject_change("Night Radio", R"(Night\nRadio)");
+    expect_rejected(valid + std::string(2 * 1024 * 1024, ' '));
+}
+} // namespace
+
+int main() {
+    const TempDirectory temp;
+    builtins(temp.path);
+    imports(temp.path);
+    invalid(temp.path);
+}

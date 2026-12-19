@@ -1,0 +1,624 @@
+# ZeroDX — Cardputer Zero HF receiver
+
+**Status: Phase 16 — every digital mode selectable on Home (4 Mode); Listen scanners for FM broadcast stations with RDS names and for channel activity; public KiwiSDRs alongside Airspy, with a country filter.** Receive-only. Use **L Listen** for AM, sideband and FM audio and **N** to scan a bank, **U Multi** for simultaneous 20 m decoding or **Enter** for activity search in the selected mode. Discovery is best effort: an available receiver does not guarantee a transmission. Physical HF USB and sustained hardware-backed rtl_tcp acceptance remain open.
+
+### Using ZeroDX
+
+The bottom strip aligns with the physical **4–8** keys. On Home, **4** cycles modes, **5** cycles bands, **6** opens sources, **7** files and **8** settings. Each screen shows its own actions. In input fields the number row types digits. Tap **Esc** for Back, or hold **Esc for three seconds** to exit. Release early to cancel the exit.
+
+For the version, platform and supported receivers, press **8 Setup → 4 Prev → 7 Open** from Home. This opens **App information**. Press **8** or **Esc** to return to Settings.
+
+To delete a recording, open **7 Files**, select it with **4/5**, press **6 Delete** (or Del/Backspace), then **7 Delete** to confirm. Any other key cancels. **Enter** opens a recording. Stop a replay with **K** before deleting its file.
+
+Launch **ZeroDX** on Cardputer or `zerodx-app` in the desktop build. It opens muted without connecting to a receiver. Use **F/X** for mode, **Z/C** for band and **Enter** to search. **S** opens sources; **U** refreshes, **V** favorites, **Enter** locks a receiver and **A** restores automatic selection. Use **O** to set source policy or manual host type, then **S → E** to enter a host. Airspy refreshes automatically while browsing; Kiwi uses direct or saved hosts, not a scraped directory. KiwiSDR proxy addresses (`<id>.proxy.kiwisdr.com`) work: ZeroDX follows the proxy's redirect to `<id>.proxy2.kiwisdr.com` and the same receiver ID, at most 3 hops. Any other redirect is refused with its target shown, so the Kiwi password only goes to the host you entered or its own proxy; add the target yourself if you trust it. Encrypted (https) Kiwi addresses are not supported.
+
+During reception use **Space** to switch between waterfall and messages, **N** for the next eligible pair, **L** for receiver lock, **D** for dial Hz and **Z/C** for 100 Hz steps. **M** toggles sound, **W** narrows the listening filter, **F/X** moves the cursor or selects a message. **R** saves up to 60 seconds of audio; **P** replays WAV files. **G** plots grids. **T** switches theme, **H** shows help, **Esc** goes back, **K** stops and **Q** exits.
+
+The default folder is `$XDG_CONFIG_HOME/zerodx` or `~/.config/zerodx`. It contains `radio.db`, `recordings/`, the manual host and the optional `receivers.json` array. Use `--config DIR` for a separate profile, `--offline` for USB and files only, `--no-directory` to restrict network reception to saved hosts, `--no-usb` to skip enumeration and `--mode ft4 --replay FILE.wav` for untagged audio. ZeroDX recordings carry their original timing, mode and dial. A saved HF upconverter profile, for example:
+
+```json
+[
+  {"source":"rtl_tcp","name":"Shack","host":"192.168.1.20","port":1234,
+   "low":1000000,"high":30000000,"rate":240000,"offset":125000000,"ppm":0}
+]
+```
+
+Use the actual hardware range and offset in Hz. For USB use `"source":"usb"` and `"host":"serial:YOUR_SERIAL"`. For direct sampling replace `offset` with `direct` (1 for I, 2 for Q); for verified native HF specify `hf_verified:true` instead. Optional fields include `gain_tenths`, `lat`, `lon`, `favorite`, `region` and `enabled`. Other source types: `kiwi`, `kiwi-iq`, `spy`. Do not store passwords in profiles.
+
+## Product decisions
+
+- Support four live sources: **KiwiSDR**, **Airspy SpyServer**, **RTL-SDR USB** and **rtl_tcp**. All share the same tuning, decoding, recording and logging features. Compare weak-signal performance using recordings and live reception.
+- Start from the Cardputer Zero C++/LVGL template with its 320×170 keyboard UI, SDL desktop simulator, MVVM bindings and ARM64 Debian packaging. Use [ZeroWave](https://github.com/bizkut/ZeroWave) for its color theme and spectrum/waterfall styling only. Design ZeroDX's screens and controls around reception tasks rather than adopting ZeroWave's tabs, mode grid or scanner shortcuts.
+- Focus on HF, including 160–10 m amateur presets and shortwave broadcast listening. Allow lower frequencies where the receiver supports them. No assumption that an advertised tuning range implies a suitable antenna.
+- First prove **FT8, FT4 and JS8 reception**. Extra modes below are candidates, not promised compatibility. Proposed license: GPLv3; check each dependency, redistribution terms and required notices before importing code or shipping binaries.
+
+## Architecture: one reception engine, multiple clients
+
+Build `zerodx-core` as a portable C++ library with no LVGL, SDL or Cardputer dependencies. The first deliverable is a working KiwiSDR decoder, not a framework. Extract interfaces as the live and replay paths need them.
+
+- `core/receivers` exposes capabilities, tune, start and stop for live receivers and replay. A stream carries typed audio or complex IQ blocks with sample rate, sample index, RF reference, timing confidence, discontinuity flags and a session ID. Never require an audio-only source to synthesize IQ.
+- `core/dsp` owns filtering, frequency translation, decimation, demodulation, resampling and spectrum generation. `core/audio` handles listening separately. Keep the original IQ available when required by the selected decoder.
+- `core/decoders` declares each mode's input format, bandwidth, timing and window requirements. Emit common reception events with source, time, frequency, mode and quality plus typed payloads for text, station reports, positions or images. Drop stale events after a source change.
+- `core/selection`, `core/recording` and `core/database` own ranking, capture and persistence. `src/` retains the template's application, platform, model, view model and view boundaries. The UI consumes snapshots and events, never raw network callbacks.
+- `tools/` hosts headless receiver and decoder CLIs and benchmarks. `tests/` holds licensed fixtures and DSP, transport and decoder regressions. Track dependency origins in `third_party/`; keep device packaging separate from the portable library.
+
+## What the operator sees
+
+### Visual direction
+
+Use the [reference palette](https://github.com/bizkut/ZeroWave/blob/HEAD/zerowave.py) as the starting point for the dark theme: near-black `#07080E`, cyan `#48CEFF` for focus and tuning, green `#38E684` for confirmed reception and sparse pink `#FF4C9E` accents. Define shared LVGL theme roles, with contrasting equivalents for the light theme. Use text as well as color to distinguish searching, streaming, confirmed reception and replay.
+
+Keep a common tuning strip with mode, frequency and a short source or search status. Give the rest of the screen to the current task:
+
+- **Finding activity:** show the band and receiver being tried, time to the next complete decode window and actions to skip, cancel or tune manually. Keep receiver lists out of the normal path.
+- **Listening and tuning:** give the spectrum and scrolling waterfall most of the display. Use a dark noise floor, blue-to-cyan signal traces, bright peaks and a separate tuning cursor with passband edges. Mark gaps and clear history on retune so old signals cannot be mistaken for current activity.
+- **Reading digital signals:** give FT8/FT4 rows and slot timing priority. Keep a shallow waterfall aligned with audio offsets; expand it on demand without losing the selected message. For JS8, show assembled conversation text rather than a table of individual frames.
+- **Viewing images, maps or logs:** let the image, map or history use the main area without a permanent waterfall. Returning to live reception restores the current tuning and decoder state.
+
+### Views and controls
+
+| View | Main actions and information |
+| --- | --- |
+| Radio | Direct frequency entry, band presets, tuning steps, spectrum and waterfall, signal meter, passband, AGC, volume, mute, memories and recording. Start with USB, LSB, AM and CW; add SAM and NFM where supported. |
+| Decode | Mode preset selects frequency, demodulation, passband and decoder. Show UTC, slot progress, SNR, audio offset, decoded text and grid when available. Filter CQ calls, follow a callsign or read assembled JS8 conversations. |
+| Receiver | Show the device or endpoint, antenna location, stream health and selection reason. AUTO, NEXT, LOCK and manual selection; favorites, recent receivers, region and source filters. |
+| Map | Plot decoded grids and paths from the **receiving antenna**. Allow a grid per USB device or network profile. Mark estimated positions and omit distances if either endpoint is unknown. |
+| Log | Search reception history, filter by band/mode/receiver, replay recordings through the same decoders, review unique stations and longest paths. These are reception reports, not completed QSOs. |
+| Settings | Enabled sources, directory refresh, private receivers, RTL device and server profiles, audio, storage limits and optional alerts. No automatic uploads of spots, recordings or location. |
+
+Keep frequent actions one key away. Show contextual actions rather than fixed page tabs: band, mode and filter while tuning; CQ filtering, station details and follow while decoding. Keep Esc for back. Choose the remaining key assignments after trying discovery, tuning and decoding on the physical keyboard. Changing views, opening receiver details or muting must not stop decoding.
+
+## Receiver discovery and profiles
+
+**Airspy:** read the [live JSON feed](https://airspy.com/directory/status.json) used by the [receiver directory](https://airspy.com/directory/). Show **Available only**: `online && registered && currentClientCount < maxClients`. Use `streamingHost` and `streamingPort`; retain advertised frequencies, current center, bandwidth, control permissions, antenna, location and session limit. Refresh on open, every 30 seconds while browsing, and on manual request. Recheck stale availability before connecting.
+
+**KiwiSDR:** use the [official public receiver directory](http://kiwisdr.com/public/) as the discovery reference. It presents a “Click to show KiwiSDRs” prompt, not a direct JSON feed. Confirm a supported machine-readable source and permitted refresh interval before enabling automatic directory refresh. Do not automate the interactive gate or apply Airspy's polling interval to KiwiSDR. Allow direct entry of public and private hosts and automatic selection from saved hosts even without directory access. Confirm available public slots, authentication and stream capabilities at connection time. Keep credentials out of logs and directory caches.
+
+Normalize both listings without discarding source-specific restrictions. Preserve selection by stable server identity rather than row number. Keep the last good list and show its age on refresh failure; never represent cached availability as live. If no eligible server remains, explain why and offer refresh, changing filters or manual entry. A directory update must not interrupt an active session.
+
+**RTL-SDR USB:** enumerate attached dongles with [librtlsdr](https://github.com/osmocom/rtl-sdr) at startup, on device changes and on manual refresh. Identify devices by unique serial where possible, not enumeration order. If serials collide, ask the operator to distinguish the devices before applying a saved profile. Show busy, permission denied and disconnected states separately. Never force another application or driver off the device.
+
+**rtl_tcp:** add named endpoints by hostname or IP and port (default `1234`). Include enabled profiles in AUTO and allow direct selection without a directory. Use a trusted LAN or VPN: standard [rtl_tcp](https://github.com/osmocom/rtl-sdr/blob/master/src/rtl_tcp.c) has no built-in encryption or authentication. Do not scan the network for servers.
+
+**RTL tuning profiles:** store usable RF range, sample rate, automatic or manual gain, PPM correction, antenna location and HF path per receiver. Support native tuning with a compatible driver, direct sampling on supported hardware, or an external upconverter with a configured offset. Only expose controls supported by the selected path. Do not assume every dongle covers HF or that a remote tuner ID proves it. For an upconverter, apply the offset once at the tuner boundary; display, log and replay the original RF frequency. Keep unknown or incompatible HF paths out of AUTO until configured or verified.
+
+## Activity-first reception
+
+Band and receiver selection are independent. Default to **AUTO / AUTO** when the operator selects a mode without a preset.
+
+| Band | Receiver | Search scope |
+| --- | --- | --- |
+| AUTO | AUTO | Rank eligible receiver–band pairs across enabled sources. |
+| Fixed | AUTO | Try receivers only on the selected band. An explicit dial frequency stays fixed. |
+| AUTO | LOCK | Retune only the selected receiver within its permitted range. |
+| Fixed | LOCK | Monitor that combination without hopping, even when quiet. |
+
+### Candidate selection
+
+Apply a source policy before ranking: **Automatic** (default), **Prefer local** (try eligible USB first), **Local only** (USB, no network), or **Remote only** (network sources). LOCK pins one receiver regardless of rank. If an explicit policy change excludes a locked source, require unlocking before switching.
+
+Maintain a capability record per receiver: usable RF ranges, sample rates, instantaneous bandwidth, IQ/audio formats, demodulation options, tuning rights, antenna, location and observed health. Distinguish configured, advertised and measured values. Resolve each activity preset to a dial frequency, passband, demodulator and decoder requirements before searching. For example, 20 m FT8 uses 14.074 MHz upper sideband; 20 m SSTV uses 14.230 MHz upper sideband with an image decoder. Offer a reason when no source qualifies.
+
+1. **Filter.** Combine enabled local devices, saved endpoints and directory entries. Never block local reception on directory refresh. In USB-only mode skip all network requests and never fail over to a server. Exclude unavailable, blocked, unauthorized and cooling-down receivers. Require the entire requested RF passband, a compatible stream format and enough sample bandwidth. A shared, fixed-center SpyServer is usable only if the target fits its accessible window. Check access and tuning at connection time; distinguish requested settings from confirmed ones.
+2. **Rank pairs, not servers alone.** Prefer recent valid decodes and unique stations per observed minute for this receiver, band, mode and UTC window, then stream reliability. Use antenna suitability, capacity and latency as tie-breakers. Give new receivers a fair chance. Use daylight at the receiving antenna rather than the user's location as a propagation hint. Apply a geographic preference only when requested.
+3. **Connect one at a time.** Don't occupy multiple public slots to benchmark them. Respect session limits. If busy, denied or unable to tune, release the device or connection and try the next eligible candidate with bounded attempts and a per-receiver cooldown.
+4. **Measure.** Record complete observation time, sample gaps, clipping, timing drift and disconnects. Compare digital modes by valid decodes and unique callsigns per complete observation window, not raw totals. For listening, use signal-to-noise and stream continuity rather than loudness. Do not display a calibrated-looking quality score without supporting measurements.
+5. **Stay put after confirmation.** Do not continually chase a higher-ranked pair. Before considering a quality-driven switch, observe at least four complete FT8 periods or eight FT4 periods. Silence alone is not evidence of receiver failure. Avoid switching mid-message or mid-image. Retry short interruptions, then fail over on persistent loss within the permitted scope. Never combine samples across receivers or retunes.
+6. **Keep operator control.** NEXT skips to the next permitted pair; reuse the connection when retuning the same receiver. Disable NEXT when both settings are fixed. LOCK permits reconnecting only to the same receiver. Manual selection bypasses ranking, not access restrictions.
+
+Store local SQLite history by receiver, band, mode and time window. Favor recent evidence and retain sample counts. Each decode should carry UTC, receiver identity and known coordinates, dial frequency, mode, audio offset, decoded payload and available quality measurements. Separate replay results from live statistics.
+
+### FT8 discovery and confirmation
+
+- **Cold start:** try 20 m (14.074 MHz) first in daylight at the receiver, 40 m (7.074 MHz) first at night. If location is unknown, start with 20 m. Try the other band next if eligible. Recent evidence can override this order. Include other supported presets such as 30 m (10.136 MHz), 17 m (18.100 MHz), 15 m (21.074 MHz), 12 m (24.915 MHz) and 10 m (28.074 MHz). Apply the regional band plan and source limits first.
+- **Optional hints:** subject to access policies and rate limits, use fresh regional activity from [PSK Reporter](https://pskreporter.info/) for supported digital modes, [WSPRnet](https://www.wsprnet.org/) for WSPR and [Reverse Beacon Network](https://www.reversebeacon.net/) for CW. [NOAA space weather](https://www.swpc.noaa.gov/) is context, not proof of activity. Cache with timestamps, ignore stale or unavailable data and never block discovery on these services. Local only makes no external requests.
+- **Show progress:** display mode, attempt number, band, frequency, receiver and countdown. Distinguish *available*, *streaming*, *signal detected* and *decode confirmed*. A short spectrum observation during capture may suggest activity; neither peaks nor third-party reports count as a decode. Do not reject weak signals solely because peaks are absent.
+- **Confirm locally:** discard the partial slot after tuning. Collect a complete UTC-aligned 15-second FT8 window from the settled stream. On the first valid local FT8 message, open the decoder view with that message. Otherwise try a second complete window. A gap invalidates a window; it does not count as silence. Clear confirmation and stale decoder results on every retune or reconnect.
+- **Bound the search:** initial FT8 defaults are three distinct pairs or 180 seconds total, whichever comes first, including connection and settling time. Do not start a trial that cannot fit one full slot. Skip busy or failed connections promptly. An unconfirmed pair is not a failed receiver. Stop on success, cancellation or exhaustion; never loop indefinitely. Offer Cancel, Next and Manual during discovery.
+- **Report the outcome:** distinguish no compatible receiver, no working stream and no confirmed FT8 activity within the budget. If a stream is usable, offer to keep listening without claiming activity. Otherwise offer retry or manual selection. Release unused sessions. A fixed band plus locked receiver stays tuned rather than starting another search.
+
+### Other mode strategies
+
+| Mode | Evidence and dwell policy |
+| --- | --- |
+| FT4 | Use FT4 presets and complete 7.5-second UTC slots. Confirm with a valid FT4 message. |
+| JS8 | Monitor calling frequencies over multiple complete submode periods. Allow extended waiting for intermittent conversations. |
+| WSPR | Allow a whole aligned two-minute cycle plus alignment time. Use a longer search budget than FT8. |
+| CW / RTTY | Look for keyed tones or characteristic shifts in the relevant segments. Show tentative detection separately from readable text. |
+| SSTV | Wait for image headers on calling frequencies; stay tuned during image acquisition. |
+| WeatherFax / NAVTEX / shortwave | Rank scheduled stations by UTC and coverage. Allow waiting for the next broadcast; schedule matches are not live confirmation. |
+| HFDL | Try known ground-station frequencies and confirm with valid frames. |
+
+Use mode-specific time limits and offer explicit monitoring for intermittent services. Unlike DX Hunter, normal discovery stops searching when it succeeds.
+
+## Signal path
+
+- **KiwiSDR:** use [KiwiClient](https://github.com/jks-prv/kiwiclient) as the protocol reference. Start with uncompressed USB audio; compare with IQ plus local sideband demodulation. Use receiver waterfall and signal data when available. Evaluate GNSS timing on IQ streams when valid.
+- **SpyServer:** negotiate TCP capabilities, tuning rights, IQ format and decimation. Request the narrowest usable stream, demodulate locally and use server FFT data where available. See [spyserver_client](https://github.com/miweber67/spyserver_client) for a reference implementation.
+- **RTL-SDR USB:** use librtlsdr/libusb directly, without a local server. Own the handle for one session, apply supported profile settings, clear stale samples and receive asynchronously into bounded buffers. On cancellation or unplug, stop capture and join the worker before closing the handle.
+- **rtl_tcp:** implement a TCP client, not a server. Read the complete 12-byte `RTL0` header including tuner type and gain count. Send standard five-byte control messages (command byte and big-endian 32-bit value). Handle fragmented reads, preserve split IQ pairs, time out stalled streams and reapply settings on reconnect. Standard commands have no tuning acknowledgement; discard buffered pre-retune data and mark unsettled windows invalid.
+- **Common RTL pipeline:** convert interleaved unsigned 8-bit I/Q from either transport to the same complex sample format. Generate the spectrum locally, channel-filter before decimation, then feed the selected demodulator or IQ decoder. Budget two bytes per complex sample before transport overhead; local decimation cannot reduce network traffic already sent by rtl_tcp. Select a supported source rate the link and device can sustain. Neither transport supplies UTC sample timestamps.
+- **Shared processing:** preserve IQ for decoders that require it. For weak-signal audio decoders, normalize to 12 kHz mono PCM. Keep sample-rate conversion and filters separate from speaker effects. Fork playback, recording and decoding before volume, mute, squelch and noise reduction.
+- **Timing:** use bounded buffers and sample counts, not packet arrival times, to maintain the timeline. Track sequence gaps, sample-rate error and UTC alignment. Where capture timestamps are unavailable, estimate and expose timing uncertainty. FT8 uses 15 s periods, FT4 7.5 s; JS8 uses submode-specific windows. Reset on retune or source change, mark incomplete windows and resynchronize. Do not silently compress gaps.
+- **Runtime:** network I/O, DSP, decoding, recording and database work stay off the LVGL thread. Bound queues and recording storage, expose overruns, cancel stale connections and release public slots on exit. Record source metadata with WAV files so replay reproduces timing and tuning.
+
+## Recording, replay and performance
+
+Keep a bounded 60-second pre-roll buffer by default for decoded-channel audio (1.44 MB at 12 kHz mono PCM16). Allow rewind and saving a recent transmission without interrupting live decoding. Make IQ buffering opt-in and show its memory cost before enabling it (30.72 MB for 60 seconds at 256 kS/s with 8-bit I and Q). Export WAV audio with metadata or SigMF IQ. Replay may change decoder; retuning and re-filtering are limited to the captured bandwidth. Keep live and replay timelines separate.
+
+Provisional device targets, not measured results:
+
+| Metric | Target |
+| --- | --- |
+| UI / waterfall while visible | 20–30 / 10–20 frames per second |
+| CPU share of total device capacity | Idle <10%, listening <40%, sustained decoding <80% |
+| Typical application resident memory | Below 120 MB; report optional IQ buffers separately |
+| Steady-state playback and decoding | No audio underruns, unbounded queues or accumulating slot backlog |
+
+Measure on ARM64 with repeatable recordings and live streams. Report rates, active modes, memory, temperature, dropped samples and worst decode time. Reuse buffers and FFT plans; optimize with NEON only where profiling warrants it. Reduce waterfall work before sacrificing capture or decoding continuity.
+
+## Implementation order and acceptance
+
+### 0. Prepare reproducible tests
+
+- Establish a desktop recording/replay harness. Collect known-answer recordings for each mode and noise-only controls. Test late packets, missing samples, clock offsets, retunes and reconnects.
+- Record provenance, license, expected messages and timestamps. Require identical results when replaying the same samples with different input block sizes.
+
+Desktop fixtures: `ctest --test-dir build --output-on-failure` includes loopback Kiwi WebSocket replay using the pinned ft8_lib recording `191111_110115.wav` and its companion transcript (11:01:15 UTC, GJ0KYZ RK9AX MO05). The synthetic FT4 sample uses the upstream generator; JS8 Normal has an independent WO7I tone vector and a generated multi-frame test. None of these alone demonstrates live reception.
+
+For independent audio checks, configure with `-DZDX_RECORDINGS=/absolute/path/to/recordings` and FFmpeg installed. `tests/external_audio.py` checks hashes, converts to mono PCM16 and pads only the trailing partial slot with silence. The time origin is relative, not a measured UTC. Keep these inputs local; both source repositories declare GPLv3, but recording redistribution rights have not been independently verified.
+
+- `ft4.wav`: [WSJT-X sample](https://raw.githubusercontent.com/WSJTX/wsjtx/967c85a6119110788b0df3782cf796485b2cee14/samples/FT4/000000_000002.wav), 6.048 s padded to 7.5 s. Compare decoded text and frequency against the 18 messages from WSJT-X 2.6.1 `jt9 -5 -w 0 -d 3 -L 50 -H 3200`. Report misses explicitly. For the FT8 fixture the same command with `-8` yields one reference message at 1234 Hz.
+- `js8.mp3`: [SigIDWiki sample mirrored by radiom](https://raw.githubusercontent.com/thepacket/radiom/a6c95ca5c6b8f7f6104920145cd74705c3fa45e4/audio/js8/js8_sigidwiki.mp3), padded to nine 15 s periods. Check each primary-channel payload and type against JS8Call 2.2.0 `js8 -8 -w 0 -d 3` on those same slots. Its CLI returns encoded frames, not formatted conversation text. Compare the assembled body with the embedded comment; preserve the extra leading colon and trailing `D3N` rather than assuming they are display text or a valid checksum.
+
+### 1. Prove KiwiSDR reception first
+
+- **First milestone:** connect to a manually supplied KiwiSDR, tune 14.074 MHz upper sideband, normalize to 12 kHz mono PCM and print real FT8 messages in the headless CLI. Compare results with a trusted decoder on the **same recording**. No directory, GUI or other receiver is required for this test.
+- Repeat independently for FT4 on its own preset and 7.5-second schedule. Evaluate [ft8_lib](https://github.com/kgoba/ft8_lib) and [ICOMzero](https://github.com/unagisan69/ICOMzero)'s native frontend.
+- Validate JS8 independently against [JS8Call](https://github.com/js8call/js8call). Evaluate [gfsk8-modem](https://github.com/jfrancis42/gfsk8-modem) with known frames, submode timing and multi-frame message assembly. An FT8 decode is not a JS8 test.
+- **Gate before expanding sources:** benchmark all three modes on Cardputer Zero. Require correct known messages, no spurious results on noise controls and no growing backlog over consecutive slots. Document missed messages, timing uncertainty and resource usage for each mode.
+
+#### Phase 1 evidence and limits
+
+Short headless Cardputer Zero test: two consecutive slots per mode at real-time pace over the LAN (Kiwi WebSocket replay through SSH, not public RF). FT8 and FT4 used the recordings above, JS8 used the synthesized WO7I vector. No reported sequence discontinuities, missed deadlines, noise-control decodes or throttling. CPU is the process average as a percentage of all four cores.
+
+| Mode | Worst decode / period | Peak RSS | CPU | Result |
+| --- | --- | --- | --- | --- |
+| FT8 | 276 ms / 15 s | 26.89 MiB | 0.66% | One reference message per slot |
+| FT4 | 552 ms / 7.5 s | 26.77 MiB | 1.40% | 14/18 streamed, 15/18 on file replay |
+| JS8 Normal | 3197 ms / 15 s | 69.39 MiB | 3.50% | Both heartbeat slots decoded |
+
+The file replay missed `AC6BW KR9A R 559 WI`, `CQ RU W0FRC DM79` and `W7BOB KJ7G RR73`; streaming also missed `W9JA PY2APK RRR`. Separate nine-slot JS8 file replay completed in 18.8 s. The maximum measured temperature across tests was 54.8 °C. Arrival-based UTC alignment remains approximate. Public KiwiSDR reception, longer sessions, live tuning accuracy, UI and speaker load remain unverified.
+
+### 2. Expand the receiver engine
+
+Headless CLI: `zerodx kiwi-iq HOST`, `zerodx spy HOST`, `zerodx rtl_tcp HOST` or `zerodx rtl-usb INDEX` feed a common 12 kHz upper-sideband demodulator. `zerodx devices` lists dongles. For offline replay, `zerodx iq FILE.cu8 --rate 240000 --mode ft4` expects unsigned interleaved I,Q centered at the dial. Use `--start-ms` for the first sample's UTC epoch; otherwise the recording starts on a slot boundary. `--save DIR` on live sources saves demodulated slots, not raw IQ.
+
+Build with libusb-1.0 development headers. CMake uses system librtlsdr when available, otherwise a pinned Osmocom driver. Use `--direct 1` or `--direct 2` only for a compatible I/Q branch, or `--upconverter-hz 125000000` for a matching external converter. Keep `--frequency-hz` at the actual RF dial. USB selection by `serial:ID` avoids dependence on device order. No network discovery is performed.
+
+The TCP transports are plaintext. Only use trusted endpoints. rtl_tcp reapplies tuning on one bounded reconnect and discards an initial settling interval but cannot verify server tuning. SpyServer requires confirmation of the requested center. Capture timestamps use estimated arrival time and `--delay-ms`; Kiwi GPS metadata is not yet a clock source. Offline protocol tests are not confirmation of RF reception.
+
+- Feed SpyServer, RTL-SDR USB and rtl_tcp IQ through local demodulation into the same tests. Replay identical RTL sample bytes with different chunk boundaries through both RTL paths and require matching decoded messages and RF frequencies. Compare all sources, including Kiwi audio and IQ, for timing errors, gaps, bandwidth and sustained decode yield. Different antennas and propagation conditions are not a controlled decoder comparison.
+- Confirm restricted SpyServer tuning is respected, USB works offline and rtl_tcp reconnects without combining old and new samples.
+
+### 3. Complete listening and capture
+
+Desktop CLI preview (SDL2 media output and libpng; not the Phase 4 LVGL interface):
+
+- `zerodx replay FILE.wav --monitor` plays the normalized channel and shows the spectrum and scrolling waterfall. Use `--play` for audio alone, `--scope FILE.png` for a 320×170 snapshot without opening a window. The waterfall follows the input; only playback rewinds. Space pauses audio, Left/Right seek five seconds, L returns to the live edge, M mutes, +/- changes volume, Up/Down moves the cursor, F toggles a narrow filter and Esc stops capture. `--filter 300:2700` applies only to listening. Decoder input and recorded samples stay unfiltered.
+- `--history 60 --export recent.wav` writes the most recent minute at exit. R snapshots the current buffer during monitoring. Use `--history 240` or `--save DIR` to preserve full WSPR periods. A sample gap discards pre-gap history. WAV comments preserve the UTC estimate to a 12 kHz tick. File input without a timestamp uses a relative clock.
+- `zerodx iq FILE.cu8 --rate 240000 --frequency-hz 14074000 --iq-seconds 10 --sigmf capture` writes a `cu8` SigMF data/metadata pair. I snapshots IQ during monitoring with `--iq-seconds` enabled. Reserve two bytes per complex sample plus temporary snapshot space; the IQ ring is limited to 64 MiB. Use `zerodx iq capture.sigmf-data --rate 240000` to replay; supply the rate, dial and timestamp from the metadata.
+- `--mode cw --tone 700` decodes continuous keyed audio at a chosen pitch, defaulting to a 14.060 MHz USB dial. `--mode wspr` uses 14.0956 MHz USB and full UTC-aligned 120 s windows. The pinned WSJT-X 150426_0918.wav fixture starts at Unix ms 1430039880000. WSPR uses native receive-only rtlsdr-wsprd and FFTW; no spots are uploaded.
+
+- Deliver spectrum, waterfall, audio, filtering, rewind and export. Replay a saved pre-roll across a ring-buffer wrap and verify timestamps, sample order and uninterrupted live decoding. Validate CW on known text and WSPR on complete UTC-aligned two-minute windows before enabling those presets.
+
+### 4. Deliver activity-first operation
+
+- Implement live directory refresh, selection history, automatic connection and manual override. Exercise full/unreachable receivers, restricted tuning, stale feeds, empty results, expired sessions, NEXT and LOCK.
+- Test all four band/receiver combinations with a controlled UTC clock and replayable streams. Cover daylight, night and unknown-location defaults, recent activity overriding defaults, stale external reports and offline selection. Start mid-slot, inject gaps and spectral peaks without decodes, then confirm only on a valid message from the current pair. Verify cancellation, exhausted budgets, locked reconnection, no leaked slots and no automatic hopping after success.
+- Build keyboard views for tuning, source selection, decoding, recording and replay. Verify in the simulator and on hardware that browsing, muting and refreshing leave reception intact.
+- Check the native 320×170 layout in both themes. Follow a search into a confirmed decode, expand and collapse the waterfall, read a multi-frame JS8 message and return from the map. Verify readable status labels, no clipped controls, preserved selection and no stale traces after a band change.
+- **USB acceptance:** run offline on Cardputer Zero with an HF-capable dongle. Verify host power, device permissions, supported driver and HF path. Test an unsupported band, gain and PPM changes, upconverter frequency mapping, busy device, unplug/replug and LOCK. Confirm USB-only operation makes no network requests.
+- **rtl_tcp acceptance:** test a real server on the default and a custom port. Exercise a fragmented header, invalid magic, odd-length reads, stalled stream, retune and reconnect. Confirm no old samples reach the next decoder window. Test AUTO failover and LOCK across both RTL transports.
+- Package for ARM64 with the required RTL runtime libraries. Declare `additional_hardware` for USB and `network` for remote sources; verify unprivileged USB access separately. Test a clean install, launch, sustained listening, exit and reconnect. Verify no open USB handles, stale sockets or busy receiver slots remain.
+
+### 5. Add station intelligence and DX Hunter
+
+- **J — Reception log.** Live reports only, newest first. **4** searches text, calls, grids, prefix countries and receivers. **5/6** cycle band/mode, **7** filters to the selected receiver, **8** clears. **F/X** move by row, **Z/C** change pages, **U** refreshes, **Enter** opens one report, **G** maps the current page or report, **S** summarizes all filtered results by receiving site. These are reports, not QSOs.
+- **G — Paths.** Pink marks the receiving antenna; green marks the estimated center of the transmitted locator. Cyan traces the shortest great-circle path. A profile can specify `grid` (4/6/8 characters) instead of `lat` and `lon`. Unknown endpoints have no distance. Changing a profile does not move earlier reports. No coordinates are inferred from a prefix.
+- **I — Offline lookup.** **4** queries a call, grid, or exact frequency in Hz. **5** cycles ITU regions, **6** cycles simultaneous schedule matches, **7** shows source versions and age. Matches are **likely**, never evidence of a signal. Set `itu_region` (1, 2 or 3) on a receiver for regional preset selection. Manual tuning remains independent.
+- **Y — DX Hunter.** Select the mode on Home. In Hunter **4** moves the band cursor, **5** toggles a band, **6** edits space-separated watched calls, **7** toggles new-country alerts and **8** starts or stops. **A** reviews alerts. Use a verified USB device or a saved receiver you have permission to scan with `"allow_hunt":true`. At least two selected bands must work on the same receiver. Directory entries are never used. The receiver stays pinned; **N** skips a dwell, **K** stops. Session limits span retunes. Starting a new tune or replay ends rotation.
+- Dwell: four complete FT8 slots, eight FT4, ten JS8 Normal, one WSPR or 45 seconds of continuous CW audio. Normal discovery still stops on success. Watch alerts are once per call per hunt. A new country means a prefix estimate not seen in retained live history or earlier this session. Replay, unresolvable sender hashes and unstructured CW text do not create country alerts.
+
+#### Offline sources and updates
+
+No automatic dataset downloads. Prefix and territory estimates use original rules based on [ITU allocations](https://www.itu.int/gladapp/Allocation/CallSigns), [CEPT](https://docdb.cept.org/download/4541) and [ARRL prefix facts](https://www.arrl.org/country-lists-prefixes), not a complete DXCC roster. Regional receive labels use the [ITU amateur handbook](https://www.itu.int/dms_pub/itu-r/opb/hdb/R-HDB-52-2026-PDF-E.pdf) and [IARU Region 1](https://www.iaru-r1.org/wp-content/uploads/2021/06/hf_r1_bandplan.pdf), not national operating permissions. The map uses public-domain Natural Earth land outlines.
+
+| Source | Update and reuse decision |
+| --- | --- |
+| [CTY.DAT](https://www.country-files.com/contest/) | Rolling release IDs; [notice required for redistribution](https://www.country-files.com/copyright/). Not bundled. |
+| [EiBi](https://www.eibispace.de/dx/README.TXT) | Seasonal and dated revisions; redistribution permitted under the published terms. Normalize exceptions before importing; no raw feed bundled. |
+| [HFCC](http://www.hfcc.org/data/public_access_HFCC_database.phtml) | Seasonal coordination data with ongoing corrections; no blanket redistribution grant established. Use authorized local data only. |
+| [HFDL](https://github.com/szpajder/dumphfdl) | System tables change over the air. A channel assignment is not a UTC schedule, and the decoder license does not license operator data. No table bundled. |
+| [NAVTEX](https://navcen.uscg.gov/navtex-maritime-safety-broadcasts) | Check dated national notices. [USCG terms](https://www.uscg.mil/disclaim) do not extend to [IMO](https://www.imo.org/en/about/pages/imo-website-terms-and-conditions-of-use.aspx) data. No global table bundled. Not for navigation. |
+| [WeatherFax](https://www.weather.gov/media/marine/rfax.pdf) | Check revisions and operator notices. [NWS terms](https://www.weather.gov/disclaimer) exclude separately marked content; no third-party schedule bundled. |
+| Time signals | Nominal timings from [NIST](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv) and selected facts adapted from the BIPM [2025 Time Signals report](https://webtai.bipm.org/ftp/pub/tai/annual-reports/bipm-annual-report/TIMESIGNALS/timesignals_2025.pdf) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [CHU retirement](https://nrc.canada.ca/en/chu-short-wave-station) limits historical matches. Review annually and on station notices. |
+| [NCDXF/IARU](https://www.ncdxf.org/beacon/beaconlocations.html) | Nominal ten-second slots, no live status. Check the [operator FAQ](https://ncdxf.org/beacon/beaconfaq.html) before adding an updater. No status service polled. |
+
+For additional authorized schedules place `schedules.json` in the configuration folder and restart. Include a source, version and update date. UTC weekdays use Monday=1 through Sunday=7. Start dates and times are inclusive; ends are exclusive. Overnight windows belong to their start day. Invalid imports are ignored as a unit; check **I → 7** for errors. Limits: 2 MiB, 32 catalogs and 16,384 rows.
+
+```json
+{"schema":1,"catalogs":[{"source":"Example Radio","version":"B26-r2","updated":"2026-12-01","rows":[{"service":"Broadcast","station":"Example Radio","hz":6070000,"from":"2026-12-01","until":"2027-03-28","weekdays":[1,3,5],"start":"23:50","end":"00:10"}]}]}
+```
+
+#### Acceptance
+
+- Build searchable station history, reception maps and offline lookup. Start with regional band plans, Maidenhead grids and callsign prefixes. Evaluate CTY.DAT, EiBi, HFCC, HFDL, NAVTEX, WeatherFax, time station and NCDXF data. Check redistribution and update terms per dataset; retain version and age. Label scheduled matches as likely, not confirmed.
+- DX Hunter cycles configured bands with mode-specific dwell times, alerts on watched callsigns or new countries and summarizes paths by receiving location. Respect public receiver policies. Verify known grid distances, UTC schedule boundaries, missing coordinates and replay exclusion from live statistics.
+
+### 6. HF Lab — offline evaluation
+
+Press **7 Files**, choose a mono PCM16 WAV with **4/5**, then **7 Lab**. Stop an active session first with **K**. In Radio Lab, **4** cycles WAV modes, **5/6** adjust the displayed parameters, **7** runs replay and **8** returns. **D** sets the original USB dial in Hz. **U** sets the Unix UTC milliseconds of the first sample. Blank restores the file metadata. Use **T** for theme. No network, uploading, radio tuning, Hunter alerts or live station logging occurs from a lab replay.
+
+| Lab mode | Input and interpretation |
+| --- | --- |
+| RTTY | 45.45 baud, 170 Hz shift. **5** sets the upper tone (2125 Hz default); **6** reverses mark/space. **B** toggles 5N1.5 / 5N1. **A** switches international ITA2 / US TTY figures. |
+| BPSK31 / 63 / 125 | Varicode text at 31.25, 62.5 or 125 baud. Set the carrier center (1000 Hz default); include the phase-reversal preamble. |
+| SSTV | Include the VIS header. Martin M1/M2, Scottie S1/S2, Robot 36/72, PD50/90/120/160/180/240/290. |
+| WeatherFax | IOC 576 at 120 lines/minute. Include phasing. Black 1500 Hz, white 2300 Hz, or reverse. A sustained 450 Hz stop is required for a complete chart. Maximum 3000 rows. |
+| NCDXF | Complete 10-second UTC slots. Dial plus audio tone must equal 14.100, 18.110, 21.150, 24.930 or 28.200 MHz. For 700 Hz audio on 20 m use 14099300 Hz USB. Offset, drift and narrowband dash SNR describe local measurements. Expected identity is schedule-only, not a decoded ID. |
+
+Images appear progressively. **4 Save** on a recovered frame writes PNGs to `images/` in the configuration folder. Only recovered rows are saved; incomplete frames carry a partial label in both filename and metadata. Use the CLI for multiple frames in one file. The 60-second pre-roll does not cover most full images; use a full-length WAV for those modes.
+
+```
+zerodx hf rtty input.wav --tone 2294 --reverse --us-tty
+zerodx hf psk31 input.wav --tone 1000
+zerodx hf sstv input.wav --frequency-hz 14230000 --images output
+zerodx hf fax input.wav --images output
+zerodx hf beacon input.wav --frequency-hz 14099300 --start-ms 1767225600000
+```
+
+Use `--stop-bits 1` for short-stop RTTY. The GUI executable accepts `--hf` instead of the desktop CLI's `hf` for headless evaluation. Exit codes: 0 for text, a qualifying measurement or at least one complete frame; 2 for no complete result (including partial-only images); 1 for errors. No overwrite of existing PNGs.
+
+Reference protocols: [G3PLX PSK31](https://www.arrl.org/psk31-spec), [SSTV modes](https://www.classicsstv.com/downloads/daytonpaper.pdf), WMO-No. 386 §5 and the [Bureau of Meteorology fax profile](https://www.bom.gov.au/marine/radio-sat/tech-voice-fax.shtml), [NCDXF controller timing](https://www.ncdxf.org/beacon/beaconcontroller.html). [FLdigi](https://github.com/w1hkj/fldigi/blob/master/configure.ac) is a useful standalone comparator; its FLTK/audio dependency chain and [GPLv3](https://github.com/w1hkj/fldigi/blob/master/COPYING) integration obligations are not included in these native implementations.
+
+Independent replay references (not redistributed): [W6IWI](https://w6iwi.org/rtty/audio/websdr_recording_2022-06-14T23_08_37Z_14086.0kHz.wav) at 62.750–77.200 s with the RTTY settings above, [Commons RTTY](https://commons.wikimedia.org/wiki/File:RTTY.ogg) at 1085 Hz reversed with one stop bit, [Scott Harden BPSK31](https://github.com/swharden/psk-experiments/blob/master/data/sample-dog-bpsk31.wav) at 1000 Hz, and [JO1PTD PSAT audio](http://yutoribito.cocolog-nifty.com/ham/2015/05/xi-v-1506-1.html) at 311 Hz. The [US TTY figures table](https://deramp.com/downloads/teletype/Model%2015/Teletype%20Baudot%20Codes.pdf) places the apostrophe at FIGS-J, not FIGS-S. [PySSTV 0.5.10](https://github.com/dnet/pySSTV) generates independent Martin M1, Scottie S1 and PD120 rasters. Compare PD against both the original and the studio-range interpretation: Pillow supplies full-range YCbCr, while this receiver uses studio-range levels.
+
+**Phase 6 evidence and limits.** Eleven headless WAV replays on Cardputer Zero passed: W6IWI RTTY, Harden BPSK31, generated BPSK63/125, stepped beacon audio, Martin M1, Scottie S1, full and interrupted PD120, and full and interrupted WeatherFax. Peak process RSS was 35.1 MiB, maximum sampled temperature 54.8 °C, throttling flags zero before and after. The launcher stayed active and the temporary binary did not replace the installed package. These are accelerated decoder measurements, not live RF, speaker or display load. The simulator recovered the complete 640×496 PD120 image and marked a cut after 246 rows as partial. No receiver connection was used for these checks.
+
+Experimental modes remain outside live AUTO until each has reference, live RF and device evidence. WSPR retains its separate complete 120-second UTC decoder. The remaining candidates below are not selectable based on a frequency or schedule alone.
+
+### 7. Aviation and maritime replay
+
+**Offline evaluation only. Not for navigation, flight operations or distress monitoring.** Choose **7 Files → 7 Lab**. For WAV files press **4 Mode**, then **7 Run**. Use **D** for the recorded USB dial and **U** for first-sample Unix milliseconds. These are not transmitter coordinates. Schedule matches are hints, never confirmed receptions. For marine FSK, RF center = USB dial + audio center.
+
+- **NAVTEX**: [M.476](https://www.itu.int/rec/R-REC-M.476-5-199510-I/en) collective forward error correction, 100 baud, 170 Hz shift. The receiver requires an intact `ZCZC` header, message and `NNNN` terminator. Conflicting copies invalidate the bulletin. Station/subject/serial repeats are suppressed within a capture for 72 hours except serial `00`. **SITOR-B** recovers collective NBDP text, not selective ARQ. No location parsing from bulletins. The [IMO slot plan](https://wwwcdn.imo.org/localresources/en/OurWork/Safety/Documents/Documents%20relevant%20to%20GMDSS/MSC.1-Circ.1403-Rev.2.pdf) uses ten-minute B1 slots on a four-hour cycle. Check 490000, 518000 or 4209500 Hz in offline lookup. Slot letters are reused geographically.
+- **Marine RTTY**: [DWD 50 baud, 450 Hz shift](https://www.dwd.de/DE/derdwd/it/_functions/Teasergroup/sendeplan_rtty.pdf?__blob=publicationFile&v=2), default 1000 Hz center, **6** reverses polarity. Look up 4583000, 7646000 and 10100800 Hz. Framed text only, no message-level integrity or map.
+- **HF DSC**: [M.493](https://www.itu.int/rec/R-REC-M.493-16-202312-I/en) distress, routine individual/group calls and urgency position requests/acknowledgements. Require character checks, consistent diversity copies, EOS and ECC. Skip unsupported formats. Duplicate window: 15 seconds. For DSC, SITOR-B and NAVTEX the center defaults to 1700 Hz.
+- **SELCAL**: [classic 16 tones](https://asri.aero/selcal/how-selcal-works/), two timed pairs, ten-second repeat suppression. An alert code alone does not identify an aircraft or its position.
+- **VOLMET**: listen to a demodulated voice recording. Press **M** to toggle sound and **5/6** to adjust volume. No speech recognition. [Shannon VOLMET](https://www.airnav.ie/AIRAC_SEPT_2026/2026-09-03-AIRAC/html/eAIP/EI-GEN-3.5-en-IE.html) nominal H24 lookup at 5505000 and 8957000 Hz. Headless replay is silent unless `--listen` is explicitly requested.
+- **HFDL**: select a `.jsonl` export from [dumphfdl](https://github.com/szpajder/dumphfdl), or a single channel of unsigned interleaved `.cu8` IQ with the channel centered in the recording. For IQ use **4 Rate** (12000–192000 complex samples/s) and **5 Center** (2000000–30000000 Hz in whole kHz). Install `dumphfdl` separately on PATH for raw IQ; no helper is required for JSONL. Tested helper target: dumphfdl 1.7.0 with [libacars](https://github.com/szpajder/libacars) 2.2.3, GLib, libconfig++, liquid-dsp and single-precision FFTW. One channel, one FFT thread, no network output. Timestamps from offline helper processing are not proof of RF capture time.
+
+Only accepted reports with an explicit position and identity in the same message appear under **7 Map**. The map retains up to 32 reported fixes per replay; **4/5** change selection. No extrapolation, schedule-derived fixes, or transfer to live station history. HFDL checks the native decoder's integrity flags and supported message structure for HFNPDU, ACARS, ADS-C and CPDLC. Imported JSON is not authenticated; it cannot independently prove radio-frame CRCs.
+
+```
+zerodx hf navtex bulletin.wav --tone 1700 --frequency-hz 516300
+zerodx hf dsc call.wav
+zerodx hf selcal alert.wav
+zerodx hf volmet speech.wav --listen
+zerodx hf hfdl messages.jsonl
+zerodx hf hfdl channel.cu8 --iq-rate 20250 --frequency-hz 21931000
+```
+
+Use `zerodx --hf` on the packaged device instead of the desktop CLI's `zerodx hf`. [Independent HFDL IQ reference](https://www.sigidwiki.com/wiki/File:Skip.land_2024-11-05T21_18_09Z_21931.00_iq.wav.zip) for local evaluation only; recording and optional helper not redistributed.
+
+**Phase 7 evidence and limits.** Eleven temporary headless replays passed on Cardputer Zero. The 127.3 s, 20,250 complex samples/s HFDL recording took 8.0 s including helper startup and shutdown. The sampled combined process RSS peaked at 64.2 MiB (sum may count shared pages twice); no throttling flags. The device matched all 32 reference protocol trees for the same CU8 conversion. Eight aircraft position reports and five ACARS reports passed the supported-content checks; noise yielded none. The helper previously missed the last ACARS message intermittently with 64 KiB reads. Limiting its eight-block input queue to two seconds of samples recovered the reference on retest; this is not a guarantee for other captures. ADS-C, CPDLC, maritime and SELCAL checks used generated fixtures. VOLMET verified audio processing, not reception or physical speaker output. No live RF acceptance or change to the installed app.
+
+### 8. Wideband and digital voice — Radio Lab
+
+**Replay only.** Put recordings you are authorized to use in `recordings/`. Press **7 Files → 7 Lab**. The selector follows the input format. Normalized speech, discriminator samples and complex IQ are not interchangeable. No live tuning, receiver benchmarking or new AUTO routes are implied. Live RF, antenna/receiver coverage and sustained performance on the Cardputer remain unverified.
+
+| Input | Modes and requirements |
+| --- | --- |
+| Channel-centered `.cu8` | Interleaved unsigned 8-bit I, Q. **4** actual complex sample rate, **5** RF center in Hz, **6** mode, **7** run. The file carries no sample-rate tag; do not guess it. |
+| Mono PCM16 `.wav` | Demodulated Bell 202 audio for APRS and AM audio for VHF ACARS. The lab converts audio to 12 kHz. Use **4** for mode. |
+| Flat discriminator `.dis` or `.wav` | Exactly 48 kHz mono S16LE, without de-emphasis, voice filtering or squelch. AIS, RS41, POCSAG, FLEX, DMR, D-STAR, M17 and YSF. The lab preserves the original symbol clock. **4** cycles modes; **6** chooses the DMR slot. |
+| `.jsonl` | **6** selects `dumphfdl` or `dumpvdl2` exports. Imported records are unverified; no text-derived geographic fixes. |
+
+**Playback and signal limits**
+
+- **AM, NFM, WFM/RDS:** use centered CU8 at 48 kS/s or above for AM and NFM, 240 kS/s or above for broadcast FM. AM covers 0.1–30 MHz and the 118–137 MHz airband; NFM accepts 25–1000 MHz; broadcast FM accepts 64–108 MHz. The monitor is 12 kHz mono, not stereo hi-fi. **B** switches 50/75 µs de-emphasis. RDS needs all four block checks and four matching PS segments from the same PI for the station name. No RadioText. Audio starts muted; **M** toggles playback, **5/6** change only the lab volume.
+- **APRS / AIS:** AX.25 UI with FCS and 1200-baud AFSK; explicit uncompressed APRS station, live object or item positions only. AIS takes one discriminator channel at a time (161.975 or 162.025 MHz); supports types 1–3, 18, 19 and 27. Unavailable coordinates never get replaced by an older position.
+- **Aircraft:** VHF ACARS MSK requires synchronization, parity, block check and termination. A text mention of coordinates is not a position. VDL Mode 2 uses an optional external [dumpvdl2](https://github.com/szpajder/dumpvdl2/tree/v2.7.0) on PATH, 136 MHz channels in 25 kHz steps through 136.975 MHz, and CU8 rates that are multiples of 105 kS/s. The AVLC header may be available even when the ACARS payload is incomplete. IQ helper timestamps are processing time. **ADS-B** requires 1090 MHz centered at exactly 2 MS/s; DF17 only, no CRC repair. Only a valid same-address odd/even airborne CPR pair within 10 seconds can supply a fix.
+- **Pagers:** POCSAG 512/1200/2400 automatic rate detection; FLEX 1600/2 alphanumeric, complete single-frame messages only. Native BCH and parity checks; do not rely on the Debian `multimon-ng` 1.3.1+dfsg FLEX backend for integrity. That build emitted altered text on damaged synthetic pages. No live paging or unsolicited logging.
+- **Sensors / sondes:** Fine Offset OOK weather sensor files at 250 kS/s: WH2 at 433.920 MHz, [legacy WH1080](https://www.pittnerovi.cz/jiri/hobby/electronics/meteo/index.html) at 868.100–868.500 MHz. Not newer FSK models, a generic scanner or TPMS. [rtl_433](https://github.com/merbanan/rtl_433) remains a broader comparison tool. Vaisala [RS41](https://github.com/rs1729/RS/blob/master/rs41/rs41.txt) accepts complete CRC-checked standard/extended frames with same-frame serial, GPS time and valid ECEF coordinates. Altitude is ellipsoid height. No Reed–Solomon repair or invented UTC beyond the leap table.
+- **Digital voice:** DMR selects the first clear slot by default and does not mix slots. D-STAR includes callsigns and slow data. M17 handles clear Codec2 voice and voice+data. [YSF](https://connect.yaesu.com/indivisual/wp-content/uploads/2024/12/C4FM_digital.pdf) displays validated frame and callsign metadata, **not speech**. The original desktop speech-export commands below retain their 8 kHz output.
+
+Desktop examples (`zerodx --hf` on the ARM64 build):
+
+```
+zerodx hf am airband.cu8 --iq-rate 48000 --frequency-hz 125000000 --listen
+zerodx hf wfm radio.cu8 --iq-rate 240000 --frequency-hz 99100000 --deemphasis 75 --listen
+zerodx hf adsb aircraft.cu8 --iq-rate 2000000 --frequency-hz 1090000000
+zerodx hf vdl2 channel.cu8 --iq-rate 105000 --frequency-hz 136975000
+zerodx hf aprs packet.wav
+zerodx hf rs41 balloon.dis --frequency-hz 403000000
+zerodx hf dmr repeater.dis --slot 2 --listen
+```
+
+**Further evaluation, not selectable:** dPMR and NXDN48/96 need validated traffic frames and codec/protection checks. P25 Phase 1 C4FM and simulcast IQ need separate validation; Phase 2 needs slot and site context. Trunk following needs synchronized grants, channel maps and traffic, not one discriminator file. Auto-identification needs repeated protocol-specific validation and an unknown state. Do not enable these from a symbol-rate match.
+
+**Distribution gate:** keep this build for local evaluation. Review the actual linked components and their notices, source and relinking obligations before public distribution. libm17 is GPL-2.0-or-later; Codec2 is LGPL-2.1; DSDcc FEC is GPL-3.0-or-later. The [pinned mbelib-neo component status](https://github.com/arancormonk/mbelib-neo/blob/2c67e24173963651e8e237c2032fa6c9714bbd9d/legal/status.md) and [patent review](https://github.com/arancormonk/mbelib-neo/blob/2c67e24173963651e8e237c2032fa6c9714bbd9d/legal/patents.md) do not establish blanket AMBE+2 or combined-library clearance. Do not redistribute comparison recordings or external decoder binaries with the app.
+
+**Reference checks:** use `ctest --test-dir build -R 'wide-|hf-ui' --output-on-failure` on the desktop. Compare against [WH1080 recordings at 868.140 MHz](https://github.com/merbanan/rtl_433_tests/tree/master/tests/fineoffset/fineoffset_wh1080/01), [published ADS-B airborne frames](https://mode-s.org/1090mhz/content/ads-b/3-airborne-position.html), [tinyflex](https://github.com/Theldus/tinyflex/tree/e0496db6babf33b0ae2bf50ea198dbd72fe19c03) and [VDL2 test recordings](https://github.com/airframesio/xng/releases/tag/bench-fixtures-v1). For raw VDL2 IQ, install the helper **and its runtime libraries** separately. The tested ARM64 build used libacars 2.2.3, GLib, PCRE2, libatomic1, libxml2, libjansson4, liblzma5 and zlib. JSONL import needs no helper.
+
+### 6–8. Live acceptance and remaining candidates
+
+These are candidates, not release commitments. Enable each mode only after known-answer replay, live reception and a device resource check.
+
+- **6 — HF text, images and propagation:** verify recovered text or images against reference captures, including interrupted transmissions.
+- **7 — Aviation and maritime:** validate message integrity and ensure incomplete reports cannot create invented map positions.
+- **8 — Beyond HF and digital voice:** expose only supported activities. Evaluate VHF airband, FM/RDS, APRS, AIS, ACARS and VDL Mode 2; UHF sensors, radiosondes and amateur digital voice (DMR, D-STAR, YSF, M17); and 1090 MHz ADS-B. Verify actual RF coverage, sample bandwidth, sustained throughput and codec licensing. Narrow HF streams cannot substitute for wideband IQ.
+- **Digital voice replay:** `zerodx m17 INPUT.wav SPEECH.wav`, `zerodx dstar INPUT.wav SPEECH.wav` and `zerodx dmr INPUT.wav SPEECH.wav [--slot both|1|2]` take 48 kHz mono PCM16 flat FM discriminator recordings or headerless `.dis` (S16LE), not filtered speaker audio. Use a new output filename. These commands do not control a live tuner.
+- **M17:** Decode clear 3200 bit/s voice or the 1600 bit/s speech portion of Voice+Data to 8 kHz audio. Use [libm17](https://github.com/M17-Project/libm17) for framing/FEC and [Codec2](https://github.com/drowe67/codec2) for speech, following the [M17 specification](https://github.com/M17-Project/M17_spec).
+- **D-STAR and DMR:** use [mbelib-neo](https://github.com/arancormonk/mbelib-neo) for AMBE and AMBE+2 speech. Check its patent and component notices before redistribution. D-STAR reports callsigns and slow text when recovered. DMR requires clear, validated embedded voice link control; partial or unsupported superframes may be silent. Default stereo separates TS1 (left) and TS2 (right); mobile sync without a repeater slot is labeled MS and routed left. Selecting a slot exports only that repeater slot in mono. No trunk following.
+- **SONDE:** start with offline Vaisala RS41 telemetry from discriminator recordings. Validate CRC, serial, time, position and altitude before plotting paths. Add live 400–406 MHz scanning only on compatible UHF receivers, not standard KiwiSDR.
+- **ZeroWave coverage targets:** evaluate YSF, dPMR, NXDN48/96 and clear P25 Phase 1/2, plus automatic identification. DMR/P25 trunking requires control-channel decoding and coordinated retuning. Plan NFM, aviation AM, broadcast WFM, POCSAG/FLEX, AFSK1200 APRS and 433/868 MHz sensor decoding separately. Evaluate multimon-ng, rtl_433 and rs41mod as receive backends. Spectrum sweep, saved-frequency lists, manual tuning, offline RadioID/talkgroup lookup and per-mode logs are operator features, not protocol decoders.
+
+| Group | Candidates | Validation needed |
+| --- | --- | --- |
+| Audio and text | CW, RTTY, PSK31/63/125, Olivia, Contestia, MFSK, DominoEX, MT63, THOR, Hellschreiber, FSQ | Compare known text and weak/noisy recordings; assess [FLDigi](https://github.com/w1hkj/fldigi) code and dependencies. |
+| Propagation | WSPR, NCDXF beacons, FST4/FST4W, JT65, JT9, Q65 | Start with complete two-minute WSPR windows. Check timing, drift and long-session stability. |
+| Images | SSTV (Martin, Scottie, Robot, PD), WeatherFax, MFSK images | Recover sync and image geometry, render progressively, save full-resolution images with reception metadata. |
+| Maritime | NAVTEX, SITOR-B, marine RTTY, DSC, NBDP | Verify frequency coverage, scheduled reception, message integrity and duplicate suppression. |
+| Aviation | HFDL with supported ACARS, ADS-C and CPDLC payloads; SELCAL; VOLMET listening | Benchmark single-channel IQ and [dumphfdl](https://github.com/szpajder/dumphfdl) dependencies on ARM64. Only plot positions actually reported. |
+| Other experiments | FreeDV, DRM, ALE 2G, HF APRS, WWV/WWVH, CHU, DCF77, MSF | Check source bandwidth, frequency coverage, codec requirements and device load individually. |
+
+### Recommended additions beyond the current mode and band list
+
+These are receive-only priorities; the numbered phases below define implementation status. Keep broadcast listening separate from digital activity search. Use the receiver's region, usable RF range, antenna and actual stream bandwidth, not the operator's location or the advertised tuner range alone. Keep manual tuning available when a regional channel plan is unknown.
+
+| Priority | Addition | Why and acceptance gate |
+| --- | --- | --- |
+| 1 | **Medium-wave AM and shortwave broadcast listening** | Extend AM replay to live DX listening. Add regional 9/10 kHz MW channel steps, roughly 0.53–1.71 MHz, and SW broadcast presets from 120 to 11 m, especially 49, 41, 31, 25, 19 and 16 m. Test both sidebands, adjustable bandwidth, fading, adjacent channels and schedule hints. Add synchronous AM only after ordinary AM works reliably. |
+| 1 | **General USB/LSB voice** | Add listening without a slot decoder, including lower-sideband amateur nets on 80/40 m, upper-sideband nets on 20/17/15/12/10 m, and regional 11 m CB AM/SSB. Verify correct spectral orientation, fine tuning and voice filtering. |
+| 1 | **JS8Call Slow, Fast and Turbo** | Complement Normal for weak signals and faster conversations. Use the appropriate symbol clock, passband and period per submode. Check independent reference captures and gap-safe message assembly before automatic detection. |
+| 1 | **60 m digital presets** | Fill the gap between 80 and 40 m for FT8, JS8 and WSPR where used. Load national channel or continuous-band profiles; do not assume a universal 5 MHz dial or that every channel fits the whole passband. |
+| 2 | **6 m FT8/FT4, then 2 m weak-signal reception** | Extend the existing decoders to sporadic-E and VHF openings. Start with 50.313 MHz FT8 and 50.318 MHz FT4 where appropriate. Add regional 144 MHz presets only with VHF coverage, suitable antenna and stable frequency correction. Do not offer these on a standard HF-only Kiwi. |
+| 2 | **630 m and 2200 m WSPR** | Add 474.2 kHz and 136.0 kHz USB dial candidates, respectively. Verify the actual WSPR signal window around 1.5 kHz above dial, not just the dial. Require an LF/MF-capable receiver and antenna and a complete two-minute capture. |
+| 2 | **Longwave listening and NDB identification** | Add regional LF broadcast presets where services remain and a tunable roughly 190–535 kHz beacon search. Require repeated Morse IDs; label database matches as estimates and never use them for navigation. |
+| 2 | **Regional VHF/UHF channel banks** | Separate 2 m/70 cm repeaters, PMR446, marine VHF, aviation 8.33/25 kHz channels and 10 m FM from HF discovery. Account for country-specific allocations, spacing and the difference between aviation channel designators and carrier frequencies. |
+| 3 | **Satellite pass reception** | Start with amateur VHF/UHF APRS and SSTV downlinks. Add pass times and Doppler correction only with observer location, dated orbital elements, current service status and a retunable receiver. Avoid hard-coded schedules for retired services. |
+| 3 | **FT8 special traffic and VHF meteor scatter** | Evaluate Fox/Hound message handling, MSK144 and Q65 on suitable reference captures. Only label verified message types; do not infer expedition identity from a frequency alone. |
+| Research | **Analog television** | A separate wideband video experiment, not SSTV. Require a known local signal or recording, television-standard-specific bandwidth and sync, and measured USB/network throughput. A wide FFT display or an available SpyServer does not establish usable video IQ. |
+
+For any new band, keep AUTO and DX Hunter opt-in until preset validation, full-window coverage, independent replay, live RF and Cardputer load checks pass. Test an unsupported receiver, a fixed-center server, an upconverter and missing region metadata. A new band label must not silently expand an existing scan route.
+
+### 9. Concurrent decoding and signal identification
+
+#### Live 20 m Multi
+
+Stop single-channel reception or Hunter with **K**, then press **U** on Home. **4 Source** cycles Automatic and eligible receivers. **5 Modes** opens the channel switches (4–7 toggle, 8 Done). **6 Update** refreshes availability. **7 Start** opens one IQ stream centered at 14.086 MHz. All four channels start enabled. Automatic can try up to three receivers on connection failure. A pinned source never silently switches. Multi has its own selection and does not change single-mode AUTO presets.
+
+The dashboard shows the rate, countdown, complete slots and valid messages per channel. **4/5** select a channel, **6 Read** opens its latest 64 messages. In Read use **4/5** for older/newer, **6 Mode** to cycle channels and **8** to return. **8 Stop** on the dashboard or **K** stops the stream. Valid results appear under **J Log** with their individual USB dials. A slot with no valid messages is not a failed receiver.
+
+Use an available wideband SpyServer or an HF-capable RTL USB or rtl_tcp profile. Public selection requires a fresh directory result, an idle single-client server with full control and at least 40 kHz advertised bandwidth. Session limits must be unlimited or at least 250 seconds. Narrow Kiwi audio/IQ cannot cover this split. Multi uses at least 48 kS/s complex IQ. Times are estimated from arrival, so synchronize the device clock. There is no sound or manual retuning during a Multi session. Restart after a stream or decoder error; do not splice samples across gaps.
+
+#### One recording, multiple 20 m channels
+
+**Radio Lab only, not live AUTO.** Use **7 Files → 7 Lab** on a `.cu8` recording. Choose **20 m split** with **6 Mode** or **Z** from HFDL. Enter **4 Rate** (complex samples/s), **5 Center** (recorded RF Hz) and **U** (Unix milliseconds of the first sample). Use **B Channels** to toggle FT8, JS8 Normal, FT4 and WSPR with **4–7**, then **8 Done**. Start with FT8 alone. Press **7 Run**. The summary shows complete slots, message counts and peak processing budget; **7 Text** opens individual results. No reception log, Hunter activity, uploads or speaker output.
+
+| Channel | USB dial | UTC period |
+| --- | ---: | ---: |
+| FT8 | 14.074 MHz | 15 s |
+| JS8 Normal | 14.078 MHz | 15 s |
+| FT4 | 14.080 MHz | 7.5 s |
+| WSPR | 14.0956 MHz | 120 s |
+
+The same unsigned, interleaved I/Q samples feed separate frequency translators, USB filters and slot clocks. For each selected dial, allow 100–3100 Hz above dial **plus 300 Hz on each side**. All four together require usable RF from 14.0738 through 14.0990 MHz. A 48 kS/s recording centered at 14.086 MHz covers this; a 22 kS/s recording does not. Nearby passbands can overlap; a decoder must validate its own messages. Use original RF frequencies, not an upconverter's tuner frequency. Audio WAVs and narrow Kiwi streams cannot stand in for this recording.
+
+Desktop example (`zerodx --hf` on ARM64):
+
+```
+zerodx hf multi 20m.cu8 --iq-rate 48000 --frequency-hz 14086000 --start-ms 1767225600000 --channels ft8,js8,ft4,wspr
+```
+
+Omit `--channels` for FT8 alone or supply a comma-separated subset. Output gives UTC slot start in ms, mode, USB dial Hz, audio offset Hz and text. Supply the actual start time: `0` is an explicit epoch-aligned test reference, not an unknown-time flag. Every selected decoder needs at least one complete UTC-aligned slot. Reject inadequate coverage, incomplete IQ pairs, lost samples during processing or a missed processing deadline. Raw CU8 has no sequence numbers; samples omitted **before** recording cannot be detected from file size alone. Keep the source's capture diagnostics.
+
+The repeatable test combines a recorded FT8 slot, generated FT4, independent JS8 tones and the WSJT-X WSPR example on a common test clock. Compare the four-channel result with individual replays of the same capture, not just a count of decodes. Processing time on a desktop or ARM64 container is not a Cardputer performance measurement. Before enabling live splitting, verify sustained sample continuity, passband, slot deadlines, processor load, memory and temperature on the actual receiver and Cardputer.
+
+With other channels selected, WSPR runs independently with one outstanding decode and its own 120-second deadline. Short-channel processing retains its original deadline. WSPR results may arrive after newer short-channel messages; use the slot timestamps for chronology. Replay waits for the last WSPR result before reporting completion.
+
+#### What is this signal?
+
+On the waterfall, move the cursor with **F/X** and press **V ID**. Check uses the most recent uninterrupted audio (up to 60 seconds), not the speaker's rewind position. **4 Check** takes a new snapshot. **8 Back** leaves the decoder unchanged. A different suggestion requires **7 Switch** or **Enter** to restart the same WAV or reconnect to the same receiver and dial. A gap or receiver change invalidates the result. DX Hunter cannot change modes from this screen.
+
+FT8, FT4 and JS8 Normal require a complete aligned slot and a matching decode at the cursor. The displayed tone spacing, symbol rate and period are **nominal** for that decoder. CW uses the detected pitch and estimated keying speed; switching uses that pitch without changing the USB dial. WSPR can show **partial sync** from its tone sequence, not a decoded callsign. A WSPR message still requires a complete 120-second slot.
+
+Silence, competing signals and unrecognized modulation can return **Unknown**. A schedule hit is a separate hint at the cursor's RF frequency, not a decoded identity. Untagged recordings have no schedule hint. Identification never creates log entries or starts another connection on its own.
+
+#### Additional sources
+
+Keep OpenWebRX, SDR++ Server and additional hardware out of the source menu. Kiwi audio, Kiwi IQ, SpyServer, RTL USB, rtl_tcp and WAV replay share session callbacks after normalization, but raw IQ coverage, clock quality, cancellation and discontinuities still need a common tested adapter contract. Verify every existing path, including physical USB and sustained hardware-backed rtl_tcp, before widening the receiver list.
+
+### 10. General-purpose HF listening
+
+**L Listen** on Home opens a manual receiver, separate from digital presets, AUTO activity detection and DX Hunter. Stop any existing session with **K** first. Start muted. **4 Mode** cycles AM / USB / LSB, **5 Band** opens the band list, **6 Source** cycles eligible receivers, **7 Start** tunes and **8 Back** leaves. Use **D** to type the dial in Hz, **W** for bandwidth and **U** to refresh sources. The receiver policy still applies. Both Kiwi profile types request IQ here, not the USB-only audio stream. SpyServer and verified HF RTL USB / rtl_tcp paths use centered IQ.
+
+- **Broadcast:** choose 9 or 10 kHz MW spacing for the receiver's region, or a shortwave broadcast bank from 120 m to 11 m. Presets are starting points, not promises of reception. UTC schedule matches are hints, not station IDs.
+- **Voice and CB:** start with LSB on 80/40 m and USB on 20/17/15/12/10 m. Use the appropriate regional 11 m CB plan or enter a frequency manually. Sideband selection determines which side of the dial is heard. The waterfall shows demodulated audio, not the receiver's entire RF span.
+- **While listening:** **4/5** or **Z/C** tune down/up, **6 Step** selects channel or fine tuning, **7 Audio** toggles sound, **8 Stop** returns to setup. **F/X** moves the audio cursor. **V** cycles modes. **B** opens the band list. **+/-** sets the Cardputer's output volume (system-wide, kept after exit; the desktop build changes only ZeroDX's gain), **[ / ]** seeks five seconds, **0** returns to live audio, **R** saves the most recent minute. Open the WAV in Files to listen again without connecting. **G** opens frequency memories.
+- **AM scan:** in the band list highlight an AM bank and press **6 Scan**, or press **N** in Listen setup. ZeroDX measures every channel's carrier level on one receiver and lists channels at or above 10 dB as **carriers**, not identified stations; schedule names are hints. **4/5** select, **7 Listen** tunes, **8 Stop** ends a scan early, **6 Rescan** repeats it. While listening, **6 Next** (or **N**) steps to the next carrier in that bank; in setup **N** reopens the results. A scan prefers wideband sources: SpyServer measures six 10 kHz channels per connection at 96 kS/s, RTL USB/rtl_tcp a whole bank per connection, Kiwi one channel per connection. Measured on the Cardputer with a public Airspy HF+: MW 10 kHz (119 channels) took 42 s at 96 kS/s (85 s at 48 kS/s), 0.9 s CPU, 4 MiB, no throttling. Kiwi scan time is unmeasured and will be much slower. In a crowded MW band about 4% of points between channels also reached 10 dB, so treat weak entries with caution.
+- **Airband:** in Listen press **A**, type an ICAO or IATA code or part of a name (for example `WMKK`, `KUL` or `Kuala`) and **Enter**. An exact code opens the airport card; otherwise pick from the list with **4/5** and **7 Open**. The card lists published frequencies (ATIS, delivery, ground, tower, approach, departure, centre). **4/5** select, **7 Listen** tunes in AM, **6 Search** starts a new search, **8 Back**. While listening, **6 Next** steps to the airport's next frequency; manual tuning leaves the card. ZeroDX picks the receiver itself: one that tunes the frequency (Airspy HF+ servers only 60–260 MHz, Airspy One and RTL servers, your own RTL USB or rtl_tcp; never Kiwi) and, for public receivers, lies within a conservative reach of the airport: 80 km for aerodrome services, 200 km for approach and departure, 300 km for area control. The nearest such receiver is pinned for that frequency; the card shows it and its distance. When none qualifies the card says so and shows the nearest receiver's distance instead of connecting far away. Public directory coverage is sparse: on 19 Dec 2026 the nearest public receiver to WMKK was about 1,700 km away, so Kuala Lumpur needs your own RTL-SDR (USB on the Cardputer or rtl_tcp). Your own receivers without a saved location are offered with "distance unknown"; add `lat`/`lon` to a profile, and `low`/`high` covering 118–137 MHz. A plain USB RTL-SDR is treated as 24–1766 MHz. **B** also offers a 25 kHz **Airband** bank and **D** accepts 118–137 MHz; airband is AM only and is not scanned. 8.33 kHz channel designators are converted to their carriers (x.x05/x.x10/x.x15 → block +0/+8.333/+16.667 kHz). Airport data: [OurAirports](https://ourairports.com/data/) (public domain), packaged as `airband.tsv` by `tools/airband_data.py`; a newer `airband.tsv` in the configuration folder takes precedence. Receive only; follow local rules on listening to aviation communications.
+- **SpyServer gain:** Airspy One and RTL SpyServers leave scaling to the client; without it their (often forced 8-bit) IQ is silent. ZeroDX sets the device gain to two thirds of its range, calibrates the IQ digital gain on the first 50 ms blocks to about −18 dBFS and restores the server's own device gain on disconnect. Airspy HF+ servers keep their settings. Verified on the Cardputer with a public RTL SpyServer (audio −24 dBFS after AGC). The Airspy One path is covered by the protocol test only; the one public Airspy One tried was too slow to confirm after the fix. Off-air airband voice from a public receiver is not yet confirmed: the ATIS frequencies probed were not audible on the idle receivers available.
+- **Memories:** choose one of five slots using **4/5**. **6 Save** stores the current band, dial, mode, step and filter in that slot; **7 Load** recalls it. Backspace clears a slot. Receiver selection is separate. Tuning changes restart the stream and clear old audio after a short key-repeat delay. Public Airspy selection requires idle single-client access and full control.
+- **Filters:** AM bandwidth is 5, 6.4 or 8 kHz total. SSB audio runs from 200 Hz to 2, 2.4 or 3 kHz. **E** cycles bank spacing, 10 Hz, 100 Hz, 1 kHz and 5 kHz. The amateur voice presets use US reference ranges. The 40-channel US/CEPT CB plan follows ascending frequency, so channel 22 is followed by 24, 25, then 23. UK 27/81 uses its own grid.
+- **Acceptance:** test known AM modulation on both sidebands, adjacent-channel rejection, fading, USB/LSB isolation, resampling, gap reset and tuning boundaries. Check the actual receive passband before connecting. Verify both themes, audio, saved recordings and stop behavior. Require on-air and physical resource checks before claiming a receiver is proven. Defer synchronous AM until ordinary AM is reliable.
+
+### 11. Amateur digital modes and bands
+
+**JS8 speeds.** The mode list (**4 Mode** on Home, see Phase 14) has FT8, FT4, JS8, JS8 Slow, JS8 Fast, JS8 Turbo, CW and WSPR; the JS8 tab shows the speed (JS8, JS8 S, JS8 F, JS8 T). Each speed decodes only itself on its own UTC grid: Normal 15 s, Slow 30 s, Fast 10 s, Turbo 6 s. Multi-frame messages join only across consecutive periods of the same speed; a skipped period drops the partial message. Speeds share the JS8 dials, so AUTO and DX Hunter work per speed (about 150 s of slots per band, like Normal). The CLI takes `--mode js8slow|js8fast|js8turbo`. Signal ID still identifies JS8 Normal only; there is no automatic speed detection.
+
+- *Independent reference.* Speed parameters and sync arrays come from upstream JS8Call (a7ff1be: `commons.h`, `JS8Submode.cpp`, `JS8.hpp`), not from the modem under test: samples per symbol 1920/1200/600/3840, start delay 500/200/100/500 ms, periods 15/10/6/30 s; Normal keeps the original Costas arrays, the other speeds use the modified ones (`0625341`, `1502364`, `2506413`). The test rebuilds the independent WO7I tone vector with each speed's sync blocks and synthesizes it with its own FSK modulator; all four speeds decode `WO7I: ND7M HEARTBEAT SNR +11`. The Normal decoder rejects Fast and Turbo audio in its slot, and the Slow decoder rejects Normal audio in a 30 s slot. Multi-frame assembly per speed uses modem-generated frames (not independent).
+- *Live.* On the Cardputer through the production session path: JS8 Fast on 7.078 MHz ran six 10 s slots (about 8% of one core, 67 MiB) and JS8 Normal five slots, with no traffic on air at the time; 40 m FT8 on the same receiver decoded normally. Off-air JS8 Slow/Fast/Turbo messages are not yet confirmed.
+
+**Manual bands, not AUTO.** **5 Band** on Home now continues past the AUTO bands into 60 m, 6 m and 2 m dials. They are never added to AUTO or DX Hunter until each passes live reception and Cardputer load checks.
+
+| Mode | 60 m | 6 m | 2 m |
+| --- | --- | --- | --- |
+| FT8 | 5.357 | 50.313, 50.323 | 144.174 |
+| FT4 | — | 50.318 | 144.170 |
+| JS8 (all speeds) | none published | 50.318 | 144.178 |
+| WSPR | 5.3647 (WRC-15), 5.2872 (national, e.g. UK) | 50.293 (Regions 2/3) | 144.489 |
+
+Sources: WSJT-X 2b9d654 `models/FrequencyList.cpp` (6 m, 2 m; WSJT-X ships no 60 m defaults), JS8Call a7ff1be `FrequencyList.cpp` (JS8 on 6 m and 2 m), the [ARRL 60 m FAQ](https://www.arrl.org/60-meter-faq) (since 13 February 2026 US amateurs also have the WRC-15 5351.5–5366.5 kHz segment; FT8 sits on 5357 kHz). No JS8 60 m convention is published (JS8Call only advises 4–8 kHz away from FT8, which does not fit channelized 60 m), so none is offered. Band labels follow the ITU table: 60 m is the WRC-15 segment, so 5.2872 MHz logs without a band; 6 m is 50–52 MHz in Region 1 and 50–54 MHz in Regions 2/3; 2 m is 144–146 / 144–148 MHz.
+
+Coverage is checked against what the receiver really tunes: KiwiSDR stops at 30 MHz, an Airspy HF+ tunes only up to 31 MHz and 60–260 MHz (so 2 m but not 6 m), Airspy One and RTL servers start at 24 MHz, and a plain USB RTL-SDR covers 24–1766 MHz. *Live:* 60 m FT8 on a Minnesota Airspy HF+ at 01:15 local time gave four complete slots without messages (the receiver itself decoded 40 m FT8 normally); the 6 m receivers in Australia did not accept connections. 60 m, 6 m and 2 m reception remain unconfirmed off air, which is why they stay manual. Oscillator offset matters more on VHF: an RTL dongle 1 ppm off moves 2 m audio by 144 Hz; FT8/FT4 still decode within the passband but set `ppm` in the profile when known.
+
+### 12. LF and MF reception
+
+**Not for navigation.** Beacon matches come from a public list and are display hints only.
+
+**WSPR 2200 m and 630 m.** With **4 Mode** on WSPR, **5 Band** reaches 136.0 kHz and 474.2 kHz dials (WSJT-X 2b9d654 defaults for all regions). Like the Phase 11 bands they are manual only, never in AUTO or DX Hunter. Decoding uses the normal full 120 s WSPR slots; spots log as 2200 m (135.7–137.8 kHz) and 630 m (472–479 kHz). Only receivers that tune there are used: KiwiSDR and Airspy HF+ yes; Airspy One, RTL servers and RTL USB (24 MHz and up) no. Many KiwiSDR antennas are poor below 500 kHz, so an empty slot says little. *Live:* not yet tested off air.
+
+**Longwave and beacons in Listen.** **B Bands** adds two banks after Airband:
+- **LW 9k:** 153–279 kHz in 9 kHz AM channels (Region 1 GE75 plan). Few longwave broadcasters remain, so no station is implied.
+- **NDB:** 190–535 kHz in 0.5 kHz steps, tuned USB at the carrier so the keyed identification tone (400 Hz in Europe, 1020 Hz mostly in North America) is audible.
+
+**Beacon ID.** While listening or replaying a recording, press **I**. ZeroDX analyses the last 20–60 s of audio (the default 60 s history) in the background:
+1. It looks for the strongest steady tone at 360–440 Hz or 970–1070 Hz with 1 Hz resolution (1 s Goertzel blocks) and requires it to be at least 10 dB above the median 300–1500 Hz audio. Otherwise: "No keyed 400 or 1020 Hz tone".
+2. It decodes Morse at that pitch with the CW decoder and keeps groups of 1–4 letters or digits. Lone E and T are ignored (noise and long dashes decode as those). IDs sent back to back without a word gap are split (`XYZXYZ` is XYZ ×2).
+3. An ID must be read at least twice. Otherwise: "Tone heard, ID not read twice".
+4. The ID is matched against `assets/ndb.tsv`: same ident, within 1 kHz of the dial, nearest to the receiver first when its location is known. Up to two "Likely" lines are shown, never a definite station.
+
+The list is built by `tools/ndb_data.py` from OurAirports `navaids.csv` (public domain): NDB and NDB-DME entries, 6,742 beacons, 265 KB. Beacons close and move; a match is a hint.
+
+*Tests:* synthetic keyed IDs at 400 and 1020 Hz in noise (with long dashes, alphanumeric IDs, back-to-back IDs), one ID heard once (rejected) and plain noise (no tone). The UI test replays a recorded NDB WAV in Listen and checks the tone, ID, list match and Esc. *Live, desktop CLI through KiwiSDR, 60 s each, 19 December 2026:*
+
+| Receiver | Beacon | Result |
+| --- | --- | --- |
+| Crowthorne, UK | WOD 352 kHz (10 km) | WOD ×7, 402 Hz, +22.6 dB |
+| Amherst NH, US | AS 359 kHz (0 km) | 1016 Hz tone, +13.6 dB, Morse unreadable: no ID |
+| Crowthorne, UK | BLK 328 kHz | no tone (weak 393 Hz line, Morse unreadable even at that pitch) |
+| Amersham, UK | CHT 277 kHz | no tone |
+| Heppen, BE | ONT 431 kHz | no tone |
+| Apex NC, US | RD 382 kHz | no tone |
+
+One correct ID, no false IDs. The 1020 Hz path is confirmed only on synthetic audio so far.
+
+*Gate controls, same Crowthorne receiver and session, 60 s each:* WOD at 352.000 kHz gave WOD ×8 at +22.7 dB; half a channel off (352.250 kHz) and a quiet frequency (512.250 kHz) gave no tone, with the strongest 400/1020 Hz-window bins only 1.1–1.8 dB above the median, well below the 10 dB gate. On the Cardputer one check of 60 s of audio takes 3.1 s of one core in the background (six captures, 60 °C, no throttling); memory was not measured.
+
+### 13. Live VHF/UHF analog
+
+**Using it.** In Listen, **D** takes any frequency from 0.1–30 MHz or 25–1000 MHz in Hz and picks the matching bank and mode; **B Bands** lists the new banks after NDB. **V** cycles only the modes offered at the dial: AM/USB/LSB on HF, plus NFM from 25 MHz (CB, 10 m); NFM on VHF/UHF; NFM or WFM on 64–108 MHz; AM only on the 118–137 MHz airband. **W** switches NFM between a 12.5 kHz channel (±2.5 kHz deviation) and a 25 kHz channel (±5 kHz). **L** (softkey *Sq off/Sq on*) toggles the NFM squelch without reconnecting. The bottom line shows *Squelch open/closed/off* for NFM and the RDS station name and PI for broadcast FM. **E** adds 12.5, 25 and 100 kHz manual steps.
+
+| Bank | Range | Raster | Mode | Notes |
+| --- | --- | --- | --- | --- |
+| FM bcast | 87.5–108 MHz | 100 kHz | WFM | ITU-R BS.412 |
+| FM Japan | 76–95 MHz | 100 kHz | WFM | |
+| Marine VHF | 156.025–157.425, 160.625–162.025 MHz | channels | NFM 25 kHz | ITU RR Appendix 18: CH 16 initial; duplex channels as *ship*/*coast*; CH 70 DSC; AIS 1/2 |
+| PMR446 | 446.00625–446.19375 MHz | 12.5 kHz | NFM 12.5 kHz | CH 1–16 (ECC/DEC/(15)05) |
+| 2m FM R1 / 70cm FM R1 | 144–146 / 430–440 MHz | 12.5 kHz | NFM 25 kHz | calling 145.500 / 433.500 |
+| 2m FM R2/3 / 70cm FM R2/3 | 144–148 / 420–450 MHz | 5 kHz | NFM 25 kHz | initial 146.520 / 446.000 (US simplex); other Region 3 calling channels vary |
+| 10m FM | 29.51–29.70 MHz | 10 kHz | NFM 25 kHz | 29.600 simplex |
+| NOAA WX | 162.400–162.550 MHz | 25 kHz | NFM 25 kHz | US/Canada |
+| Airband 8.33 | 118–136.992 MHz | 8.33 kHz carriers | AM | ICAO channel names (132.005, .010, .015) |
+
+Amateur repeaters on 12.5 kHz rasters often still use 5 kHz deviation, so those banks start with the 25 kHz filter; PMR446 starts at 12.5 kHz.
+
+**Receivers.** FM needs more than the 12 kHz listening channel: NFM asks a SpyServer for at least 24 kS/s and broadcast FM for 240 kS/s (the RDS subcarrier is at 57 kHz); RTL sources must already run at that rate. KiwiSDR IQ (12 kHz) is never offered for FM; it stays available for 10 m AM/SSB. An RTL USB or rtl_tcp receiver is tuned a quarter of its rate (at most 100 kHz) above an NFM channel and shifted back digitally, so its DC spike cannot hold the squelch open; SpyServer tunes digitally itself.
+
+**DSP** (`core/listen_dsp.cpp`, shared RDS and filters in `core/fm.{hpp,cpp}`, also used by Radio Lab). FM runs at the source rate, not through the 12 kHz channel:
+- *NFM:* 4-pole channel filter at half the RF bandwidth, decimation to about 48 kHz, discriminator, 750 µs de-emphasis (TIA-603; ETSI land mobile and marine use the same 6 dB/octave pre-emphasis), 3 kHz audio low-pass and a 4th-order 300 Hz high-pass, which takes CTCSS tones about 40 dB down.
+- *Squelch:* RMS of the discriminator output above 4 kHz (4th-order high-pass, 20 ms average) relative to half the channel bandwidth. Opens below 0.28 within about 20 ms, closes above 0.40 after 250 ms. It starts closed.
+- *WFM:* decimation to about 240 kHz (channel filter only when decimating), discriminator, RDS from the multiplex (PI and the programme service name once all four segments agree), 50 µs de-emphasis (75 µs for receivers in ITU Region 2) and 4 kHz mono audio.
+
+**Squelch qualification** (19 December 2026, 20–30 s per frequency through public SpyServers):
+
+| Receiver | Frequency | Level min | p10 / p50 / p90 |
+| --- | --- | --- | --- |
+| RTL-SDR, Maryland | 163.000 empty (12.5k filter) | 0.49 | 0.51 / 0.53 / 0.56 |
+| RTL-SDR, Maryland | 162.425 empty | — | 0.46 / 0.51 / 0.53 |
+| RTL-SDR, Minnesota | 163.000 empty | 0.56 | 0.59 / 0.61 / 0.63 |
+| Airspy One, Eifel | 163.000 empty (25k / 12.5k) | 0.58 / 0.59 | 0.60–0.62 / 0.62–0.65 / 0.64–0.68 |
+| RTL-SDR, Maryland | NOAA 162.400 (weak) | 0.16 | 0.18 / 0.21 / 0.24 |
+| RTL-SDR, Minnesota | NOAA 162.550 | 0.12 | 0.13 / 0.14 / 0.15 |
+
+Real speech has energy above 4 kHz, so voice reads 0.12–0.24 even on a good signal (a synthetic 1 kHz tone reads near zero). The first threshold, 0.12 from synthetic signals alone, barely opened on real weather broadcasts and was raised. No empty channel read below 0.49, 4.8 dB above the opening level.
+
+*Tests:* `tests/listen_fm.cpp` (synthetic IQ): NFM audio level at 24–300 kS/s, CTCSS rejection (41 dB), a neighbour 25 kHz away and 20 dB stronger (its tone ends 92 dB below the wanted audio: channel filter plus FM capture), squelch versus carrier-to-noise (closed at 0 dB, open from 6 dB), lost packets start a new segment, WFM at 48 kS/s refused, the DC-spike offset tuning, and RDS through the live path at 250k/312.5k/1.024M using the NRSC-4-A check words from the Radio Lab test. `tests/fm_ui.cpp` drives Listen through a local rtl_tcp server: dial entry into Marine VHF CH 16, squelch opening, **L**, channel stepping to an empty channel (squelch closes), broadcast FM showing PS ZERODXFM, **V** cycling, a WFM memory, and KiwiSDR excluded from FM but kept for 10 m AM. `tests/listen_bands.cpp` checks the marine, PMR446 and 8.33 kHz names and stepping.
+
+*Live:* broadcast FM through an Airspy One (Eifel, 312.5 kS/s) decoded RDS **WDR 2** (PI D392) on 100.8 MHz and **Qmusic** (PI 83C8) on 97.6 MHz within 12 s. On the Cardputer, 30 s each: WFM with RDS used 21% of one core, NFM (NOAA, RTL SpyServer at 37.5 kS/s) 4% with the squelch open throughout; 57–58 °C, no throttling. Not yet tested live: an RTL USB or rtl_tcp dongle (offset tuning is covered by synthetic and UI tests only), PMR446, marine and amateur traffic, the 12.5 kHz filter on a real 12.5 kHz signal.
+
+### 14. Digital modes on Home
+
+**Using it.** On Home, **4 Mode** opens the mode list, grouped: *Weak signal* (FT8, FT4, JS8 and its speeds, CW, WSPR), *Text* (RTTY, PSK31/63/125, NAVTEX, SITOR-B, DSC, NCDXF beacons), *Images* (SSTV, WeatherFax) and *Data links* (APRS, ACARS, HFDL). **4/5** move, **7 Use** selects and returns to Home, where the sixth tab names the data mode. **X** on Home steps through the same order. **5 Band** picks one of the published service channels, shown as RF (*RF / USB*, *RF / NFM*, *RF / AM*); the receiver dial sits below by the decoder's audio offset (NAVTEX/SITOR-B/DSC 1700 Hz, NCDXF 700 Hz, WeatherFax 1900 Hz). **Enter** searches receivers that can tune the channel, exactly as for FT8. `--mode` on the command line takes the same names in lower case (`navtex`, `sitorb`, `weatherfax`, …; `--help` lists them). Listen is audio only again.
+
+The decode page shows text streams (RTTY, PSK, CW-style) as wrapped text, reports (NAVTEX, SITOR-B, DSC, APRS, ACARS, HFDL, NCDXF) one per row with the position and reporting station when the message carries one, and pictures (SSTV, WeatherFax) as they arrive. Every finished or interrupted picture is saved to `images/` as PNG with its receiver, dial and start time. Data modes keep no station log and are not offered to the DX Hunter.
+
+**Search.** Each data mode dwells long enough for its traffic (RTTY/PSK 60 s, APRS/ACARS/HFDL 120 s, NCDXF 180 s, SSTV 300 s, NAVTEX/SITOR-B/DSC/WeatherFax 600 s) and a search gives a mode at least three dwells. A receiver is confirmed only by a report that passed the decoder's integrity checks, a callsign in decoded text, or a picture that kept 16 lines of sync, never by noise.
+
+| Mode | Decoder input | Live status (19 December 2026) |
+| --- | --- | --- |
+| NCDXF | USB audio | Decoded off air: OH2B on 14.100 via the Heppen KiwiSDR |
+| WeatherFax | USB audio, 1900 Hz center | DWD 13882.5 kHz: a chart transmitted during a live session was decoded from that session's audio (two map panels, noisy); a later 20 min session saw no chart start |
+| NAVTEX | USB audio, 1700 Hz center | 518 kHz: bulletin headers decoded, no complete bulletin within 25 min |
+| SSTV | USB audio | 14.230: only voice during 20 min |
+| APRS | NFM, flat 12 kHz | Decoded off air in 0.17 through the same receive path (OK0BBK-2, Czech Airspy One) |
+| ACARS | airband AM audio | Decoded off air in 0.17 through the same receive path (N765AN, Portuguese RTL-SDR) |
+| RTTY, PSK, SITOR-B, DSC | USB audio | Tested on recordings only |
+| HFDL | receiver IQ piped to `dumphfdl` | Needs `dumphfdl` on PATH (not packaged for the Cardputer's Debian); the mode list shows *needs dumphfdl* and Enter refuses. Tested with a stand-in helper |
+| RS41, AIS | NFM, flat 48 kHz (built, tested) | Radio Lab only until received off air |
+| POCSAG / FLEX, ADS-B, VDL Mode 2, ISM sensors | — | Radio Lab only (privacy, 2 MS/s, external decoder, no live source) |
+
+On the Cardputer, SSTV used 0.6% and WeatherFax 1.2% of one core while receiving (90 s each, Heppen KiwiSDR, no throttling).
+
+**WeatherFax on noisy HF.** Off air at the Heppen KiwiSDR, a third of each phasing line read wrong and no chart was acquired. Phasing edges are now taken from the deviation averaged over 8 samples and must hold 48 samples (4 ms, against a 25 ms phasing pulse); a phasing line may disagree with the pattern on up to 40% of its samples (chart lines measured 65% or more); the line clock is fitted by line number, so a lost edge leaves a gap, and a period from few or scattered edges is pulled toward 120 LPM, weighted by the edges' spread and jitter. The same capture now gives a straight chart.
+
+**HFDL.** The receiver's IQ (KiwiSDR in IQ mode, SpyServer or RTL) is converted to CU8 and piped into `dumphfdl` with a fixed argument list and no shell; its JSON output goes through the Radio Lab parser, so only frames with valid checks are shown. A lost packet or rate change restarts the helper on clean input; a helper that exits fails the session with an error instead of ending the app (SIGPIPE blocked on the writing thread). Channels are the ground-station frequencies from dumphfdl's system table.
+
+**Data tap** (`core/listen_dsp.cpp`, `DataTap`). The NFM channel gives data decoders a second output taken before de-emphasis, the 300 Hz high-pass and the squelch: *Flat12* (12 kHz, 5 kHz low-pass) for AFSK, *Flat48* (exactly 48 kHz, 48 kHz ticks) for GMSK/GFSK, which needs at least 48 kS/s from the receiver; receiver selection accounts for that. A lost IQ packet starts a new data segment: the radio worker finishes the decoder (no partial message is reported) and starts another. ACARS reads the normal AM audio. Only APRS reports with an explicit position in the same frame carry coordinates; ACARS text is never read as a position.
+
+*Tests:* `tests/data_ui.cpp` drives Home: **4 Mode** opens the list, APRS is selected, **5 Band** gives 144.390 MHz, and an APRS frame sent as FM from a local rtl_tcp server confirms the receiver with position 47.5000, −122.5000 from N0CALL-12; an RTTY recording from Files decodes *DE DL1ABC*; a short WeatherFax recording shows its picture while arriving and saves the chart to `images/`. `tests/ranking.cpp` checks the published channels (NAVTEX 518/490/4209.5 kHz, DWD 7880 kHz, NCDXF 14.100, SSTV 14.230, APRS 144.800, ACARS 131.725, HFDL 8977 kHz), that every channel pairs only with receivers that cover it, and that 518 kHz survives the amateur-band filter. `tests/hf_hfdl.cpp` runs a stand-in `dumphfdl`: arguments, CU8 byte count, report delivery, a missing helper, and a helper that exits without reading. `tests/hf_fax.cpp` acquires a chart under noise the previous rules failed on (from level 6000; tested at 12000) and checks its start and geometry. `tests/listen_fm.cpp` keeps the data tap checks.
+
+### 15. Listen scanners
+
+**Using it.** In Listen, **N** (or softkey *Scan* in the band list) scans the current bank. What it does depends on the bank:
+
+| Bank | Scan | Result |
+| --- | --- | --- |
+| HF AM (MW, SW, LW, CB, …) | AM carrier levels, as before | Carriers with schedule hints |
+| FM bcast, FM Japan | Channel power, then each station tuned in WFM for its RDS name (strongest first, up to 10 s each) | Stations with their RDS names |
+| NFM banks (Marine VHF, PMR446, 2 m/70 cm, NOAA WX, 10 m FM) and VHF AM (Airband, Airband 8.33) | Channel power, sweeping again and again | Activity log: channel, level, times heard, last heard |
+
+Channel-power scans need wideband IQ, so they use SpyServer or RTL receivers, never KiwiSDR; SpyServers are asked for 1 MS/s or their advertised bandwidth. A channel counts when its mean power over the central 100 kHz (broadcast) or most of the channel (NFM/AM) is 8 dB above the noise floor, taken as the 10th percentile of all bins of the window, which holds while most channels are busy. Broadcast stations are the local peaks: a strong station also lifts the channels 100 kHz either side.
+
+The activity scanner stops on the strongest active channel and plays it. NFM: sweeping resumes after the squelch has been closed for 3 s; **Space** (softkey *Skip*) resumes at once. A hold whose squelch opened for less than 1 s in total (interference, data bursts such as AIS) is a miss; after two misses in a row the channel is shown as *no speech* and no longer stops the scan, while still being logged. AM has no squelch: each hold lasts 8 s. If the receiver drops the session after a sweep has worked, the scanner reconnects, up to three failures in a row. **Enter** listens to the selected entry, **K** stops, **N** scans again.
+
+*Threshold, off air* (public SpyServers, 19 December 2026): channels without a transmission measured at most 3.9 dB (FM band, Scotland RTL), 3.1 dB (marine VHF, Portugal RTL) and 0.7 dB (PMR446 and 2 m, Eifel Airspy One); 48 FM stations in Scotland stood at 8 dB or more.
+
+*Live, through the app code on a desktop:* FM broadcast on a Scottish RTL SpyServer found 47 stations in one 109 s sweep and named 14 from RDS (BBC Radio 1–4, BBC Scotland, ClydeAyr, Classic, 3TFM); every named station was at 14.9 dB or more, which is why naming now goes strongest first. Marine VHF activity on the same receiver (Firth of Clyde) met a drifting interferer across 156.600–156.775 MHz at 8–10 dB: 37 holds in 6 minutes before the lockout, 13 after it (two per interference channel), 30 sweeps, no session lost; no speech was transmitted in either window, so holding on real traffic is verified only with the synthetic test.
+
+*Tests:* `tests/scanner_ui.cpp` runs a local rtl_tcp receiver at 2.4 MS/s: two broadcast stations with RDS are found exactly once each and both named, **Enter** tunes the first in WFM; a 4 s NFM transmission on PMR446 channel 3 is logged and held with the squelch open, and sweeping resumes after it; constant interference on channel 5 is held twice without speech, locked out, still logged, and sweeps continue. `tests/scan_ui.cpp` keeps the HF AM carrier scan.
+
+### 16. Public KiwiSDRs and country filter
+
+**Using it.** Besides the Airspy directory, ZeroDX now reads the public KiwiSDR list, so automatic search, Listen and the scanners can use any public KiwiSDR with a free channel. On the Receivers page (**6 Source** on Home) the top line counts both, e.g. *50 Airspy   741 KiwiSDR*. **5 Country** opens the country list: *All countries*, then every country with public receivers, most first, with the count. **7 Use** keeps only that country's public Airspy and KiwiSDR receivers everywhere (Receivers page, automatic search, Listen, scans); saved receivers (`receivers.json`) and USB dongles are never hidden. Home shows the choice next to the policy (*Automatic  DE*); it is kept across restarts. **U** still updates the directories.
+
+**Sources.** kiwisdr.com/public itself is behind a browser click-through, so ZeroDX reads the list it publishes for map makers, `kiwisdr_com.js` from rx.skywavelinux.com over HTTPS, or from rx.linkfanel.net when that fails. Only active, online receivers with a free channel and a public `http://` host are used; names keep printable ASCII with accented Latin letters reduced to their base letter, since the font has no other glyphs. The list is cached in `kiwi.json` (consumed fields only) and, like `airspy.json`, shown as unavailable when a refresh fails.
+
+**Country** comes from the antenna position, not from the free-text location: a bundled map, `countries.bin` (235 KB), built by `tools/countries_data.py` from Natural Earth 1:50m admin-0 countries (public domain, commit pinned in the file), 236 countries including microstates. A position on land gets that country; within 30 km of a border at sea (piers, coastal antennas, small islands) the nearest country; otherwise none, and such receivers show only under *All countries*. Of the KiwiSDR list on 19 December 2026, 741 of 828 entries were usable and 740 had a position; 225 of 231 online Airspy servers report one.
+
+*Measured on the Cardputer:* the map loads in 50 ms and takes 2.6 MB; fetching the directories took 1.8 s (Airspy) and 2.2 s (KiwiSDR) over Wi-Fi; giving 789 receivers their country took 55 ms on the background thread.
+
+*Live, desktop:* 791 public receivers in 56 countries (US 212, DE 102, GB 82, AU 40, CH 33, …); choosing Germany left 102 (97 KiwiSDR, 5 Airspy) and an FT8 search then used a German receiver.
+
+*Tests:* `tests/directory.cpp` parses a published-style list (trailing comma, emoji and accented names, default port, IPv6, (0, 0) positions) and rejects full, offline, inactive, private, `https`, malformed and duplicate entries; a failed refresh returns the cached list as unavailable. `tests/country.cpp` checks real antenna sites (Rotorua NZ, Basel CH against Weil am Rhein DE, Strasbourg FR against Kehl DE, Singapore, Valletta, Honolulu, an Oostende pier BE through the 30 km rule, open Atlantic none), the catalogue and broken files.
+
+### 17. Live digital voice — planned
+
+Start with clear DMR, D-STAR and M17. Evaluate YSF speech, dPMR, NXDN48/96 and P25 Phase 1/2 separately. Verify slot isolation, codec licensing, CPU and audio. Keep trunk following separate until control/traffic synchronization is proven. No protected speech decoding.
+
+### 18. Advanced reception — planned
+
+Evaluate amateur satellite APRS/SSTV with current orbital data and Doppler correction, FT8 special traffic, MSK144 and Q65. Retain an explicit unknown result for ambiguous signals. Analog television remains separate wideband research, not a feature commitment.

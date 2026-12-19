@@ -1,0 +1,68 @@
+#include "core/search.hpp"
+#include <stdexcept>
+using namespace zdx;
+using namespace std::chrono_literals;
+void check(bool ok, const char* why) { if (!ok) throw std::runtime_error(why); }
+int main() {
+    Search s;
+    const Search::Time now{};
+    Receiver a, b;
+    a.id = "a"; b.id = "b";
+    const std::vector<Candidate> list{{a,14074000},{b,14074000},{a,7074000},{b,7074000}};
+    check(s.begin({}, {}, now)==Action::Stop && s.status==Status::Failed, "empty directory");
+    s.begin({}, list, now);
+    auto old = s.generation;
+    s.stream(old,false,true);
+    check(s.status==Status::Signal, "peak is not confirmation");
+    s.decoded(old,false,now+15s);
+    s.stream(old,true,false);
+    check(s.windows==0 && s.status==Status::Streaming, "gap");
+    check(s.decoded(old,false,now+30s)==Action::None, "after gap wait for two slots");
+    check(s.decoded(old,false,now+45s)==Action::Start, "next receiver");
+    s.decoded(old,true,now+46s);
+    check(s.status==Status::Connecting, "stale decode");
+    s.stream(s.generation,false,true);
+    s.decoded(s.generation,true,now+60s);
+    check(s.status==Status::Confirmed && s.update(now+500s)==Action::None, "must stay on confirmed stream");
+    s.cancel();
+    s.decoded(s.generation-1,true,now+501s);
+    check(!s.active(), "late callback reopened cancelled stream");
+    s.begin({},list,now);
+    s.failed(s.generation,"busy",now+1s);
+    check(s.failed(s.generation,"unreachable",now+2s)==Action::Stop, "cooldown applies across bands");
+    s.begin({},list,now);
+    s.stream(s.generation,false,false);
+    s.decoded(s.generation,false,now+15s);
+    s.decoded(s.generation,false,now+30s);
+    s.stream(s.generation,false,false);
+    s.decoded(s.generation,false,now+45s);
+    s.decoded(s.generation,false,now+60s);
+    s.stream(s.generation,false,false);
+    s.decoded(s.generation,false,now+75s);
+    s.decoded(s.generation,false,now+90s);
+    check(s.status==Status::Quiet && s.attempts==3, "bounded quiet search");
+    s.begin({},list,now);
+    check(s.update(now+180s)==Action::Stop, "search timeout");
+    Request fixed;
+    fixed.locked = a.id; fixed.dial = list[0].dial;
+    s.begin(fixed,{list.front()},now);
+    check(s.next(now)==Action::None, "locked NEXT");
+    check(s.failed(s.generation,"disconnect",now)==Action::Start && s.current()->receiver.id==a.id, "locked reconnect");
+    check(s.failed(s.generation,"disconnect",now)==Action::Stop, "bounded reconnect");
+    s.begin(fixed,{list.front()},now);
+    s.lock(false);
+    s.alternatives({list.front(),list[1]});
+    check(s.next(now)==Action::Start && s.current()->receiver.id==b.id, "unlock restores other receivers");
+    auto public_rx = a;
+    public_rx.public_directory = true;
+    public_rx.source = Source::Spy;
+    s.begin({},{{public_rx,14074000},list[1]},now);
+    public_rx.high = 14074500;
+    check(s.recheck({public_rx},now)==Action::Start && s.current()->receiver.id==b.id, "stale tuning permission");
+    s.begin({},{{public_rx,7074000}},now);
+    check(s.recheck({},now)==Action::Stop, "expired availability");
+    a.session_seconds = 10;
+    s.begin({},{{a,14074000},{a,7074000},list[1]},now);
+    s.stream(s.generation,false,false);
+    check(s.update(now+10s)==Action::Start && s.current()->receiver.id==b.id, "expired receiver");
+}

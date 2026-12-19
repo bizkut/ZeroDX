@@ -1,0 +1,10 @@
+# Independent JS8 Normal known-answer fixture.
+# 79 hard tone decisions (0..7) from a real JS8 Normal transmission
+# (WO7I -> ND7M, HEARTBEAT SNR +11), independently verified against the
+# JS8 parity code, CRC-12 and directed-message wire format by OrcSDR:
+# https://github.com/hardcoreerik/OrcSDR/blob/main/docs/js8/spec/verified-wo7i-2026-10-08.json
+# Do not regenerate this from jfrancis42/gfsk8-modem-clean; it is deliberately
+# independent of the implementation under test.
+hz=637.5
+expected=WO7I: ND7M HEARTBEAT SNR +11
+tones=4256130204206772122212213562364460714256130367161372263600304176452364764256130

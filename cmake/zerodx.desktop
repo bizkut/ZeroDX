@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ZeroDX
+Comment=Listen to HF radio and decode digital modes
+Exec=/usr/bin/zerodx
+Icon=share/images/zerodx.png
+Terminal=false
+Categories=Utility;
+StartupNotify=false

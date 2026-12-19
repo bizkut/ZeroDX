@@ -1,0 +1,160 @@
+#include "rtl_usb.hpp"
+
+#include <libusb.h>
+#include <rtl-sdr.h>
+
+#include <array>
+#include <charconv>
+#include <exception>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+namespace zdx {
+namespace {
+
+std::string usb_error(int result) {
+    switch (result) {
+    case LIBUSB_ERROR_ACCESS: return "permission denied; check USB device permissions";
+    case LIBUSB_ERROR_BUSY: return "device busy (another application or kernel driver)";
+    case LIBUSB_ERROR_NO_DEVICE: return "dongle disconnected";
+    default: return "USB error " + std::to_string(result);
+    }
+}
+
+struct Selection {
+    uint32_t index;
+    std::string_view serial;
+};
+
+Selection select_device(std::string_view device) {
+    const bool by_serial = device.starts_with("serial:");
+    if (by_serial) device.remove_prefix(7);
+    if (device.empty()) throw std::runtime_error("Specify an RTL-SDR USB index or serial");
+
+    const auto count = rtlsdr_get_device_count();
+    if (count == 0) throw std::runtime_error("No RTL-SDR USB dongles found");
+    if (!by_serial && device.find_first_not_of("0123456789") == std::string_view::npos) {
+        uint32_t index;
+        const auto parsed = std::from_chars(device.data(), device.data() + device.size(), index);
+        if (parsed.ec != std::errc{} || index >= count)
+            throw std::runtime_error("No RTL-SDR USB dongle at index " + std::string(device));
+        return {index, {}};
+    }
+
+    std::optional<uint32_t> match;
+    int unreadable = 0;
+    // Read USB string descriptors without initializing or claiming any dongle.
+    for (uint32_t i = 0; i < count; ++i) {
+        std::array<char, 256> serial{};
+        const int result = rtlsdr_get_device_usb_strings(i, nullptr, nullptr, serial.data());
+        if (result != 0) {
+            if (!unreadable || result == LIBUSB_ERROR_ACCESS) unreadable = result;
+        } else if (device == serial.data()) {
+            if (match) throw std::runtime_error("Ambiguous RTL-SDR USB serial " + std::string(device) +
+                                                "; specify a device index");
+            match = i;
+        }
+    }
+    if (unreadable)
+        throw std::runtime_error("Cannot verify RTL-SDR USB serial: " + usb_error(unreadable) +
+                                 "; specify a device index");
+    if (!match) throw std::runtime_error("No RTL-SDR USB dongle with serial " + std::string(device));
+    return {*match, device};
+}
+
+void check(int result, const char* operation) {
+    if (result != 0)
+        throw std::runtime_error(std::string("RTL-SDR USB: ") + operation +
+                                 " failed (" + std::to_string(result) + ")");
+}
+
+struct Capture {
+    rtlsdr_dev_t* device;
+    double rate;
+    RtlBytes bytes;
+    bool stopped = false;
+    std::exception_ptr failure{};
+
+    static void receive(unsigned char* data, uint32_t size, void* context) noexcept {
+        auto& capture = *static_cast<Capture*>(context);
+        if (capture.stopped) return;
+        try {
+            if (capture.bytes.push({data, size}, capture.rate)) return;
+        } catch (...) {
+            capture.failure = std::current_exception();
+        }
+        capture.stopped = true;
+        rtlsdr_cancel_async(capture.device);
+    }
+};
+
+} // namespace
+
+std::vector<std::string> rtl_devices() {
+    const auto count = rtlsdr_get_device_count();
+    std::vector<std::string> devices;
+    devices.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        std::array<char, 256> serial{};
+        const int result = rtlsdr_get_device_usb_strings(i, nullptr, nullptr, serial.data());
+        auto description = std::to_string(i) + ": " + rtlsdr_get_device_name(i);
+        if (result != 0) description += " (serial unavailable: " + usb_error(result) + ")";
+        else if (serial.front()) description += " (serial:" + std::string(serial.data()) + ")";
+        devices.push_back(std::move(description));
+    }
+    return devices;
+}
+
+void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink) {
+    if (config.direct < 0 || config.direct > 2)
+        throw std::runtime_error("RTL-SDR USB direct sampling must be 0, 1 or 2");
+    const auto selected = select_device(device);
+    rtlsdr_dev_t* raw = nullptr;
+    const int opened = rtlsdr_open(&raw, selected.index);
+    if (opened != 0) {
+        const auto reason = opened == -1 ? "dongle missing or USB I/O failed" : usb_error(opened);
+        throw std::runtime_error("Cannot open RTL-SDR USB index " + std::to_string(selected.index) +
+                                 ": " + reason);
+    }
+    const std::unique_ptr<rtlsdr_dev_t, decltype(&rtlsdr_close)> handle(raw, &rtlsdr_close);
+    if (!selected.serial.empty()) {
+        std::array<char, 256> serial{};
+        if (rtlsdr_get_usb_strings(raw, nullptr, nullptr, serial.data()) != 0 ||
+            selected.serial != serial.data())
+            throw std::runtime_error("RTL-SDR USB dongle changed during selection");
+    }
+
+    if (rtlsdr_get_freq_correction(raw) != config.ppm)
+        check(rtlsdr_set_freq_correction(raw, config.ppm), "set frequency correction");
+    check(rtlsdr_set_sample_rate(raw, config.rate), "set sample rate");
+    const auto actual_rate = rtlsdr_get_sample_rate(raw);
+    // The RTL2832 divider quantizes non-integral crystal/rate ratios.
+    if (actual_rate == 0 || std::abs(double(actual_rate) - config.rate) > 1)
+        throw std::runtime_error("RTL-SDR USB sample rate readback: requested " +
+                                 std::to_string(config.rate) + " Hz, got " +
+                                 std::to_string(actual_rate) + " Hz");
+    if (rtlsdr_get_direct_sampling(raw) != config.direct)
+        check(rtlsdr_set_direct_sampling(raw, config.direct), "set direct sampling");
+    if (!config.direct) {
+        check(rtlsdr_set_tuner_gain_mode(raw, config.gain_tenths.has_value()), "set gain mode");
+        if (config.gain_tenths)
+            check(rtlsdr_set_tuner_gain(raw, *config.gain_tenths), "set gain");
+    }
+    check(rtlsdr_set_center_freq(raw, config.center_hz), "tune");
+    check(rtlsdr_reset_buffer(raw), "reset sample buffers");
+
+    Capture capture{raw, static_cast<double>(actual_rate), RtlBytes(std::move(sink))};
+    const int result = rtlsdr_read_async(raw, Capture::receive, &capture, 8, 16384);
+    // librtlsdr can return a libusb cancellation status even after a normal stop.
+    if (capture.failure) std::rethrow_exception(capture.failure);
+    if (!capture.stopped) {
+        const auto reason = result == 0 || result == -1 ? "dongle disconnected or transfer failed"
+                                                        : usb_error(result);
+        throw std::runtime_error("RTL-SDR USB capture ended unexpectedly: " + reason);
+    }
+}
+
+} // namespace zdx

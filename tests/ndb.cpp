@@ -1,0 +1,98 @@
+#include "core/ndb.hpp"
+#include "core/types.hpp"
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <numbers>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace zdx;
+namespace fs = std::filesystem;
+
+namespace {
+void require(bool ok, const std::string& why) { if (!ok) throw std::runtime_error(why); }
+
+const std::map<char, std::string> morse{{'A', ".-"}, {'B', "-..."}, {'L', ".-.."}, {'O', "---"},
+                                        {'X', "-..-"}, {'Y', "-.--"}, {'Z', "--.."}, {'3', "...--"}};
+
+// A keyed identification tone as heard in USB at the carrier: the ID sent
+// `repeats` times at `wpm`, each followed by `dash_s` of steady tone (some
+// beacons send a long dash) and silence until the next ID, in white noise.
+std::vector<int16_t> beacon(const std::string& id, int tone, int repeats, double every_s, double dash_s = 0,
+                            double wpm = 7, unsigned seed = 1) {
+    const int unit = int(1.2 / wpm * sample_rate);
+    std::vector<int16_t> pcm(size_t(every_s * repeats * sample_rate + 2 * sample_rate), 0);
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> noise(0, 700);
+    for (auto& s : pcm) s = int16_t(std::lround(noise(rng)));
+    auto key = [&](size_t start, size_t length) {
+        for (size_t i = start; i < start + length && i < pcm.size(); ++i)
+            pcm[i] = int16_t(std::clamp(pcm[i] + 6000 * std::sin(2 * std::numbers::pi * tone * double(i) / sample_rate), -32768.0, 32767.0));
+    };
+    for (int r = 0; r < repeats; ++r) {
+        size_t at = size_t((0.5 + r * every_s) * sample_rate);
+        for (char c : id) {
+            for (char e : morse.at(c)) {
+                const int length = e == '.' ? unit : 3 * unit;
+                key(at, size_t(length));
+                at += size_t(length + unit);
+            }
+            at += size_t(2 * unit);
+        }
+        if (dash_s > 0) key(at + size_t(3 * unit), size_t(dash_s * sample_rate));
+    }
+    return pcm;
+}
+
+void identification() {
+    auto a = identify_beacon(beacon("XYZ", 1020, 3, 15));
+    require(std::abs(a.tone_hz - 1020) <= 4 && a.ident == "XYZ" && a.repeats >= 2,
+            "1020 Hz ID not identified: [" + a.text + "] -> " + a.ident);
+    auto b = identify_beacon(beacon("AB", 400, 3, 15, 4.0, 7, 2));
+    require(std::abs(b.tone_hz - 400) <= 4 && b.ident == "AB",
+            "400 Hz ID with long dashes not identified: [" + b.text + "] -> " + b.ident);
+    auto c = identify_beacon(beacon("LO3", 1020, 3, 12, 0, 10, 3));
+    require(c.ident == "LO3", "alphanumeric ID: [" + c.text + "] -> " + c.ident);
+    // At 7 wpm XYZ lasts 7.2 s; every 7.8 s leaves no word gap between IDs.
+    auto tight = identify_beacon(beacon("XYZ", 1020, 3, 7.8, 0, 7, 4));
+    require(tight.ident == "XYZ" && tight.repeats == 3, "back-to-back IDs: [" + tight.text + "] -> " + tight.ident);
+    auto once = identify_beacon(beacon("XYZ", 1020, 1, 50));
+    require(once.tone_hz && once.ident.empty(), "an ID heard once was reported");
+    std::vector<int16_t> quiet(size_t(40 * sample_rate));
+    std::mt19937 rng(7);
+    std::normal_distribution<double> noise(0, 700);
+    for (auto& s : quiet) s = int16_t(std::lround(noise(rng)));
+    auto none = identify_beacon(quiet);
+    require(!none.tone_hz && none.ident.empty(), "noise produced a beacon tone or ID");
+}
+
+void reference(const fs::path& real) {
+    const auto dir = fs::temp_directory_path() / "zdx-ndb-test";
+    fs::create_directories(dir);
+    std::ofstream(dir / "n.tsv") << "# Lab\nXYZ\t350000\t50.0\t0.0\tGB\tNear\nXYZ\t350500\t40.0\t0.0\tES\tFar\n"
+                                    "XYZ\t352000\t50.0\t1.0\tFR\tOther frequency\nABC\t350000\t50.0\t0.0\tGB\tOther ident\n";
+    auto list = BeaconList::load(dir / "n.tsv");
+    require(list && list->size() == 4 && list->source() == "Lab", "fixture load");
+    auto m = list->matches("XYZ", 350000, Point{51.0, 0.0});
+    require(m.size() == 2 && m[0].beacon->name == "Near" && m[1].beacon->name == "Far" && m[0].km && *m[0].km < 120,
+            "matches must share ident, lie within 1 kHz and sort by distance");
+    require(!list->matches("XYZ", 350000, std::nullopt).front().km, "distance without a receiver location");
+    fs::remove_all(dir);
+    auto all = BeaconList::load(real);
+    require(all && all->size() > 6000, "packaged beacon list missing");
+}
+}
+
+int main() try {
+    identification();
+    reference(ZDX_NDB_DATA);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}
