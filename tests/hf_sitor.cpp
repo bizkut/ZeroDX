@@ -284,14 +284,15 @@ void write_wav(const char* path) {
 }
 } // namespace
 
-// V ID: 100 Bd FSK with FEC is NAVTEX on 518 kHz and SITOR-B elsewhere,
-// found away from the 1700 Hz center and in reverse polarity.
+// V ID: a ZCZC bulletin is NAVTEX, found away from the 1700 Hz center and in
+// reverse polarity; collective SITOR-B traffic without one is SITOR-B.
 void identification() {
     const auto pcm = audio(transmission(fixture, 4), 1240, true, 1500);
-    const auto navtex = zdx::hf::identify_data(pcm, 0, 1250, 518000 - 1240);
+    const auto navtex = zdx::hf::identify_data(pcm, 0, 1250);
     if (navtex.mode != zdx::Mode::NAVTEX || std::abs(navtex.tone_hz - 1240) > 6 || !navtex.reverse)
         throw std::runtime_error("V ID missed NAVTEX, its center or its polarity: " + navtex.reason);
-    check(zdx::hf::identify_data(pcm, 0, 1250, 8416500).mode == zdx::Mode::SitorB, "V ID missed SITOR-B off 518 kHz");
+    const auto raw = zdx::hf::identify_data(audio(transmission("\r\nCQ DE TEST\r\nKEEP NNNN TOKEN 73?\r\n", 4), 1700, false, 1500), 0, 1700);
+    if (raw.mode != zdx::Mode::SitorB) throw std::runtime_error("V ID missed raw SITOR-B: " + raw.reason);
 }
 
 int main(int argc, char** argv) {

@@ -154,15 +154,15 @@ void identification(Kind kind, int period, zdx::Mode mode) {
     for (int i = 0; i < 6; ++i) bits += payload;
     pcm.signal(bits + std::string(24, '1'), period, 1433, 2400, 300, 0.4);
     pcm.quiet(6000, 300);
-    const auto id = zdx::hf::identify_data(pcm.samples, firstTick, 1450, 14070000);
+    const auto id = zdx::hf::identify_data(pcm.samples, firstTick, 1450);
     check(id.mode == mode && std::abs(id.tone_hz - 1433) <= 6,
           "V ID missed PSK or its carrier: " + id.reason + " at " + std::to_string(id.tone_hz));
     Pcm noise;
     noise.quiet(12000 * 20, 2500);
-    check(!zdx::hf::identify_data(noise.samples, firstTick, 1450, 14070000).mode, "V ID named a mode in noise");
+    check(!zdx::hf::identify_data(noise.samples, firstTick, 1450).mode, "V ID named a mode in noise");
     Pcm carrier;
     carrier.quiet(12000 * 20, 200, 1433, 3000);
-    check(!zdx::hf::identify_data(carrier.samples, firstTick, 1450, 14070000).mode, "V ID named a mode on a carrier");
+    check(!zdx::hf::identify_data(carrier.samples, firstTick, 1450).mode, "V ID named a mode on a carrier");
 }
 
 int main() {

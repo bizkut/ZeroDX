@@ -189,7 +189,7 @@ void identification() {
     start.apt(300);
     start.phase(60);
     start.picture(19, true);
-    const auto chart = zdx::hf::identify_data(start.pcm, origin, 1900, 7878100);
+    const auto chart = zdx::hf::identify_data(start.pcm, origin, 1900);
     require(chart.mode == zdx::Mode::Fax && chart.reason.find("chart start") != std::string::npos, "V ID missed a fax chart start");
 
     auto lines = [](bool periodic) {
@@ -207,10 +207,10 @@ void identification() {
         }
         return pcm;
     };
-    const auto middle = zdx::hf::identify_data(lines(true), origin, 1900, 7878100);
+    const auto middle = zdx::hf::identify_data(lines(true), origin, 1900);
     if (middle.mode != zdx::Mode::Fax || middle.reason.find("120 lines") == std::string::npos)
         throw std::runtime_error("V ID missed fax by its line rhythm: " + middle.reason);
-    require(!zdx::hf::identify_data(lines(false), origin, 1900, 7878100).mode, "V ID named random FM wideband audio");
+    require(!zdx::hf::identify_data(lines(false), origin, 1900).mode, "V ID named random FM wideband audio");
 }
 
 void complete() {

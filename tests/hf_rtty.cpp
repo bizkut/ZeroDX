@@ -201,7 +201,7 @@ void identification(bool reverse) {
     for (int i = 0; i < 4; ++i)
         for (auto code : codes) wave.frame(code);
     wave.tone(true, 40);
-    const auto id = zdx::hf::identify_data(wave.pcm, epoch, 1520, 14080000);
+    const auto id = zdx::hf::identify_data(wave.pcm, epoch, 1520);
     if (id.mode != zdx::Mode::RTTY || std::abs(id.tone_hz - 1600) > 6 || id.reverse != reverse ||
         id.reason.find("DLABC") == std::string::npos)
         throw std::runtime_error("V ID missed RTTY, its mark or polarity: " + id.reason);

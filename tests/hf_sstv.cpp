@@ -355,10 +355,10 @@ void identification() {
     f.header(m.vis);
     f.picture(m, 60);
     f.finish();
-    const auto id = zdx::hf::identify_data(f.recorded, clock_start, 1700, 14230000);
+    const auto id = zdx::hf::identify_data(f.recorded, clock_start, 1700);
     require(id.mode == zdx::Mode::SSTV && id.reason.find("Scottie S1") != std::string::npos, "V ID missed SSTV: " + id.reason);
     const std::span tail(f.recorded.begin() + std::ptrdiff_t(f.recorded.size() / 2), f.recorded.end());
-    require(zdx::hf::identify_data(tail, clock_start, 1700, 14230000).mode != zdx::Mode::SSTV,
+    require(zdx::hf::identify_data(tail, clock_start, 1700).mode != zdx::Mode::SSTV,
             "V ID claimed SSTV without a header");
 }
 

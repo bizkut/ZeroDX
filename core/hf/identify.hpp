@@ -8,7 +8,7 @@ namespace zdx::hf {
 // WeatherFax) on 12 kHz USB audio: measures the signal at the cursor (FSK
 // shift and rate, PSK carrier, image sync, fax line rhythm) and names a mode
 // only when that mode's decoder accepts the audio. tone_hz and reverse are
-// the decoder settings that worked. dial is the USB dial in Hz, used to tell
-// NAVTEX from SITOR-B by frequency.
-SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz, int dial);
+// the decoder settings that worked. NAVTEX needs a complete ZCZC bulletin;
+// other FEC-checked SITOR-B traffic is SITOR-B.
+SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz);
 }

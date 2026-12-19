@@ -169,7 +169,7 @@ void run(const char* wav_path) {
     const auto distress_pcm = waveform(distress_bits);
     // V ID tells a DSC call from SITOR-B on the same 100 Bd 170 Hz FSK.
     {
-        const auto id = zdx::hf::identify_data(waveform(distress_bits, 1500), 0, 1500, 8414500);
+        const auto id = zdx::hf::identify_data(waveform(distress_bits, 1500), 0, 1500);
         if (id.mode != zdx::Mode::DSC || std::abs(id.tone_hz - 1500) > 6)
             throw std::runtime_error("V ID missed the DSC call: " + id.reason);
     }

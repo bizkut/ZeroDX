@@ -225,11 +225,6 @@ double occupied(const std::vector<double>& p, double lo, double hi) {
     return count * bin_hz;
 }
 
-bool near_navtex(int rf) {
-    for (int hz : {518000, 490000, 4209500}) if (std::abs(rf - hz) <= 1000) return true;
-    return false;
-}
-
 // WeatherFax keeps its 120 lines per minute through a whole chart: the FM
 // deviation repeats every 0.5 s (6000 samples), far more than at other lags.
 bool fax_rhythm(std::span<const int16_t> pcm, double* strength) {
@@ -266,7 +261,7 @@ bool fax_rhythm(std::span<const int16_t> pcm, double* strength) {
 }
 } // namespace
 
-SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz, int dial) {
+SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz) {
     SignalId id;
     if (pcm.size() < size_t(2 * rate)) { id.reason = "Window too short"; return id; }
     const auto power = spectrum(pcm);
@@ -345,13 +340,21 @@ SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz
                     return id;
                 }
             }
-            const bool navtex = near_navtex(dial + center);
+            // NAVTEX is SITOR-B FEC carrying ZCZC-framed bulletins: named
+            // only for a complete bulletin, whatever the frequency. Any other
+            // FEC-checked SITOR-B traffic after phasing is SITOR-B.
             for (bool r : {false, true}) {
-                const auto sitor = run({.kind = navtex ? Kind::Navtex : Kind::SitorB, .tone = center, .reverse = r}, pcm, tick);
-                // Every report or status needs FEC-checked characters after phasing.
+                if (const auto nav = run({.kind = Kind::Navtex, .tone = center, .reverse = r}, pcm, tick); !nav.reports.empty()) {
+                    id.mode = Mode::NAVTEX; id.tone_hz = center; id.reverse = r;
+                    id.reason = "NAVTEX bulletin: " + trimmed(nav.reports.front().text);
+                    return id;
+                }
+            }
+            for (bool r : {false, true}) {
+                const auto sitor = run({.kind = Kind::SitorB, .tone = center, .reverse = r}, pcm, tick);
                 if (!sitor.reports.empty() || !sitor.statuses.empty()) {
-                    id.mode = navtex ? Mode::NAVTEX : Mode::SitorB; id.tone_hz = center; id.reverse = r;
-                    id.reason = std::string(navtex ? "NAVTEX" : "SITOR-B") + " 100 Bd FEC: " +
+                    id.mode = Mode::SitorB; id.tone_hz = center; id.reverse = r;
+                    id.reason = "SITOR-B 100 Bd FEC: " +
                                 trimmed(sitor.reports.empty() ? sitor.statuses.back() : sitor.reports.front().text);
                     return id;
                 }
