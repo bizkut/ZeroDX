@@ -50,6 +50,10 @@ struct Candidate {
     int dial = 0;
     std::string reason;
     int cw_tone = 700; // audio offset selected for this session, not an RF retune
+    // Data modes chosen by V ID: the decoder's audio tone and FSK polarity
+    // measured on the signal (0: the mode's standard tone).
+    int data_tone = 0;
+    bool data_reverse = false;
 };
 struct HistoryEntry {
     std::string id;

@@ -1,4 +1,5 @@
 #include "core/hf/hf.hpp"
+#include "core/hf/identify.hpp"
 
 #include <algorithm>
 #include <array>
@@ -283,7 +284,18 @@ void write_wav(const char* path) {
 }
 } // namespace
 
+// V ID: 100 Bd FSK with FEC is NAVTEX on 518 kHz and SITOR-B elsewhere,
+// found away from the 1700 Hz center and in reverse polarity.
+void identification() {
+    const auto pcm = audio(transmission(fixture, 4), 1240, true, 1500);
+    const auto navtex = zdx::hf::identify_data(pcm, 0, 1250, 518000 - 1240);
+    if (navtex.mode != zdx::Mode::NAVTEX || std::abs(navtex.tone_hz - 1240) > 6 || !navtex.reverse)
+        throw std::runtime_error("V ID missed NAVTEX, its center or its polarity: " + navtex.reason);
+    check(zdx::hf::identify_data(pcm, 0, 1250, 8416500).mode == zdx::Mode::SitorB, "V ID missed SITOR-B off 518 kHz");
+}
+
 int main(int argc, char** argv) {
+    identification();
     try {
         if (argc > 1) {
             write_wav(argv[1]);

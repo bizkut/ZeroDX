@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "core/hf/hfdl.hpp"
+#include "core/hf/identify.hpp"
 #include "src/model/softkeys.hpp"
 #include <algorithm>
 #include <charconv>
@@ -218,6 +219,9 @@ void Controller::switch_mode(Mode mode) {
     if (mode == Mode::HFDL && !hf::helper_installed("dumphfdl")) { notify("HFDL needs dumphfdl installed"); return; }
     if (current && current->receiver.source == Source::Replay) {
         auto pair = *current;
+        // A tone or polarity V ID measured belongs to the old mode.
+        pair.data_tone = 0;
+        pair.data_reverse = false;
         auto request = s.request;
         request.mode = mode;
         m.preview.reset();
@@ -405,8 +409,17 @@ void Controller::probe_signal() {
         const auto matches=m.dx.schedule->likely(pair->dial+m.cursor,utc);
         if (!matches.empty()) probe.schedule=matches.front().service+" / "+matches.front().station;
     }
-    analysis=std::async(std::launch::async,[window=std::move(window),cursor=m.cursor] {
-        return identify_signal(window.samples,window.tick,cursor);
+    analysis=std::async(std::launch::async,[window=std::move(window),cursor=m.cursor,dial=pair->dial] {
+        // FT8, FT4 and JS8 are named by a decode and stand. CW and WSPR come
+        // from keying and sync patterns, which FSK also shows (one tone of
+        // RTTY keys on and off), so a data mode its own decoder accepts wins.
+        auto id=identify_signal(window.samples,window.tick,cursor);
+        if ((id.mode && *id.mode!=Mode::CW && *id.mode!=Mode::WSPR) ||
+            id.reason=="Window too short" || id.reason=="Cursor outside audio band") return id;
+        auto data=hf::identify_data(window.samples,window.tick,cursor,dial);
+        if (data.mode) return data;
+        if (!id.mode && (id.reason.starts_with("No signal") || id.reason=="Unrecognized modulation")) id.reason=data.reason;
+        return id;
     });
     probe.pending=true;
     open(Page::Signal);
@@ -435,6 +448,11 @@ void Controller::switch_signal() {
     auto request=search.request;
     request.mode=*m.probe.result.mode;
     if (request.mode==Mode::CW) pair.cw_tone=m.probe.result.tone_hz;
+    else {
+        // Data modes decode at the measured tone and polarity; the dial stays.
+        pair.data_tone=m.probe.result.tone_hz;
+        pair.data_reverse=m.probe.result.reverse;
+    }
     request.locked=pair.receiver.id;
     request.dial=pair.dial;
     if (pair.receiver.source!=Source::Replay) m.controls=request;

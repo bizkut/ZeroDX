@@ -69,8 +69,11 @@ struct Model {
     bool replay_reference = false; // both original dial and capture UTC are known
     bool can_switch_signal() const {
         const auto& id=probe.result;
-        return id.mode && search.current() && !dx.hunter.active() &&
-               (*id.mode!=search.request.mode || (*id.mode==Mode::CW && id.tone_hz!=search.current()->cw_tone));
+        if (!id.mode || !search.current() || dx.hunter.active()) return false;
+        const auto& pair=*search.current();
+        if (*id.mode!=search.request.mode) return true;
+        if (*id.mode==Mode::CW) return id.tone_hz!=pair.cw_tone;
+        return id.tone_hz && (id.tone_hz!=pair.data_tone || id.reverse!=pair.data_reverse);
     }
     std::vector<Receiver> receivers, files;
     std::deque<Message> rows;

@@ -140,6 +140,30 @@ int main(int argc,char** argv) try {
     check(m.page==Page::Radio && s.request.mode==Mode::PSK31 && s.current() &&
           s.current()->receiver.source==Source::Replay && s.current()->receiver.host.ends_with("_RTTY.wav"),
           "mode switch did not replay the same recording as PSK31");
+    // V ID on the RTTY signal while the PSK31 decoder runs: it names RTTY
+    // with the mark it measured; Switch replays in RTTY at that tone.
+    until([&]{return s.status==Status::Finished;},"PSK31 replay of the RTTY recording did not finish",40s);
+    keys("xxxxxxxxxxx"); check(m.cursor==2050,"X did not move the cursor to 2050 Hz");
+    keys("v"); check(m.page==Page::Signal,"V did not open Signal ID");
+    until([&]{return !m.probe.pending;},"Signal ID did not finish",60s);
+    check(m.probe.result.mode==Mode::RTTY && std::abs(m.probe.result.tone_hz-2125)<=6 && !m.probe.result.reverse,
+          ("V ID did not name RTTY at 2125 Hz: "+m.probe.result.reason).c_str());
+    check(m.can_switch_signal(),"Switch not offered for RTTY");
+    shot("signal-rtty");
+    keys("\r");
+    check(s.request.mode==Mode::RTTY && s.current() && s.current()->data_tone==m.probe.result.tone_hz,
+          "Switch did not replay in RTTY at the measured tone");
+    until([&]{return std::ranges::any_of(m.rows,[](const Message& r){return r.text.find("DE DL1ABC")!=std::string::npos;});},
+          "RTTY at the measured tone did not decode");
+    // A to WeatherFax drops the RTTY tone (fax has none) and still starts.
+    const int fax_row=int(std::ranges::find(mode_order,Mode::Fax)-std::begin(mode_order));
+    keys("a");
+    for (int i=0;i<40 && m.mode_row!=fax_row;++i) keys("x");
+    keys("\r");
+    check(s.request.mode==Mode::Fax && s.current() && s.current()->data_tone==0 && s.status!=Status::Failed,
+          "switch to WeatherFax kept the RTTY tone or failed");
+    until([&]{return s.status==Status::Finished || s.status==Status::Failed;},"WeatherFax replay did not end",40s);
+    check(s.status==Status::Finished,"WeatherFax replay failed after the RTTY tone");
     keys("k");
     // A WeatherFax recording: the picture shows on the decode page while it
     // arrives and the finished chart is saved to images/.

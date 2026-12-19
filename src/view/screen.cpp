@@ -434,6 +434,8 @@ void Screen::controls() {
         };
         add(result.bandwidth,"Hz BW"); add(result.spacing,"Hz step");
         add(result.baud,"Bd"); add(result.period,"s");
+        if (result.mode && !weak_signal(*result.mode) && result.tone_hz)
+            metrics+="decoder at "+std::to_string(result.tone_hz)+" Hz"+(result.reverse?" reversed":"");
         text(9,102,304,metrics,p.dim,10);
         if (!probe.schedule.empty()) text(9,117,304,"Schedule hint: "+probe.schedule,p.accent,10);
         const char* action=!result.mode ? "Try another cursor or collect more audio" :

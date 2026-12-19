@@ -61,7 +61,7 @@ struct Radio::Impl {
             // Data modes: one Radio Lab decoder per continuous segment; a gap
             // finalizes it, so no partial message or picture is reported.
             std::unique_ptr<hf::Decoder> decoder;
-            const int tone = kind ? hf::profile(*kind).tone : 0;
+            const int tone = !kind ? 0 : job.pair.data_tone ? job.pair.data_tone : hf::profile(*kind).tone;
             hf::Sink sink;
             sink.text = [&](int64_t tick, std::string_view text) {
                 std::lock_guard guard(mutex);
@@ -96,7 +96,8 @@ struct Radio::Impl {
             auto feed = [&](int64_t tick, std::span<const int16_t> pcm, bool first) {
                 if (first || !decoder) {
                     if (decoder) decoder->finish();
-                    decoder = hf::make({.kind = *kind, .tone = tone, .dial = job.pair.dial, .timed = true}, sink);
+                    decoder = hf::make({.kind = *kind, .tone = tone, .reverse = job.pair.data_reverse, .dial = job.pair.dial,
+                                        .timed = true}, sink);
                 }
                 decoder->push(tick, pcm);
                 return !stop.stop_requested();

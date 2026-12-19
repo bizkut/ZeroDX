@@ -435,6 +435,14 @@ On the waterfall, move the cursor with **F/X** and press **V ID**. Check uses th
 
 FT8, FT4 and JS8 Normal require a complete aligned slot and a matching decode at the cursor. The displayed tone spacing, symbol rate and period are **nominal** for that decoder. CW uses the detected pitch and estimated keying speed; switching uses that pitch without changing the USB dial. WSPR can show **partial sync** from its tone sequence, not a decoded callsign. A WSPR message still requires a complete 120-second slot.
 
+**Data modes.** When the weak-signal check finds no decode, V ID measures the signal at the cursor and asks that mode's own decoder (`core/hf/identify.cpp`). A mode is named only when the decoder accepts the audio; measurements alone give a description such as "FSK 850 Hz shift, 50 Bd: no decoder accepts it".
+- **FSK:** the two tones are read from where the instantaneous frequency dwells, not from spectral peaks (keyed FSK peaks sit outside its tones). The keying rate comes from the shortest common run between tone changes. 170 Hz at 45.45 Bd runs the RTTY decoder in both polarities; it needs 12 or more printable characters, at least 80% letters, digits or spaces. 170 Hz at 100 Bd tries DSC (checked call), then SITOR-B, which is called NAVTEX within 1 kHz of 490, 518 or 4209.5 kHz.
+- **PSK:** the power centroid of one narrow signal (at most 260 Hz wide) gives the carrier, and PSK31, PSK63 and PSK125 are each tried; the rate with the most readable text wins under the same text rule.
+- **SSTV** needs a VIS header and 16 lines in sync. **WeatherFax** needs either a chart start and 8 lines, or, in the middle of a chart, the 120 lines-per-minute rhythm: the frequency deviation repeats every 0.5 s, and the signal must occupy at least 500 Hz of 1300–2500 Hz.
+- **Switch** keeps the dial and starts the decoder at the measured tone and polarity. **A** to another mode clears them.
+- A decoder-confirmed data mode outranks CW and WSPR, whose keying and sync patterns FSK can also show (one RTTY tone keys on and off). FT8, FT4 and JS8 results stand.
+- *Tests:* each decoder's own test names its mode on a signal off the default tone (RTTY in both polarities, NAVTEX reversed, DSC, all three PSK rates, SSTV Scottie S1, fax chart start and fax rhythm); noise, a plain carrier, random wideband audio and an SSTV picture without its header name no mode. `tests/data_ui.cpp` identifies RTTY while the PSK31 decoder runs, switches, decodes, then switches to WeatherFax. None of this has been qualified on off-air signals yet.
+
 Silence, competing signals and unrecognized modulation can return **Unknown**. A schedule hit is a separate hint at the cursor's RF frequency, not a decoded identity. Untagged recordings have no schedule hint. Identification never creates log entries or starts another connection on its own.
 
 #### Additional sources

@@ -1,4 +1,5 @@
 #include "core/hf/hf.hpp"
+#include "core/hf/identify.hpp"
 
 #include <algorithm>
 #include <array>
@@ -166,6 +167,12 @@ void save_wav(const char* path, std::span<const int16_t> pcm) {
 void run(const char* wav_path) {
     const auto distress_bits = wire_bits(distress_words, 200);
     const auto distress_pcm = waveform(distress_bits);
+    // V ID tells a DSC call from SITOR-B on the same 100 Bd 170 Hz FSK.
+    {
+        const auto id = zdx::hf::identify_data(waveform(distress_bits, 1500), 0, 1500, 8414500);
+        if (id.mode != zdx::Mode::DSC || std::abs(id.tone_hz - 1500) > 6)
+            throw std::runtime_error("V ID missed the DSC call: " + id.reason);
+    }
     const auto result = decode(distress_pcm);
     const auto& first = single(result, distress_text);
     require(first.position && first.position->id == "366123456" && first.position->lat == 47.5 &&

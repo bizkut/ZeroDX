@@ -1,4 +1,5 @@
 #include "core/hf/hf.hpp"
+#include "core/hf/identify.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -179,6 +180,39 @@ void noisyPhasing() {
                 "noisy chart sheared or misregistered");
 }
 
+// V ID: a chart start is WeatherFax by its decoder; the middle of a chart,
+// with no start tone or phasing in the window, by its 120 lines a minute.
+// Unrelated wideband audio at the same deviation is not.
+void identification() {
+    Wave start;
+    start.noise(3191);
+    start.apt(300);
+    start.phase(60);
+    start.picture(19, true);
+    const auto chart = zdx::hf::identify_data(start.pcm, origin, 1900, 7878100);
+    require(chart.mode == zdx::Mode::Fax && chart.reason.find("chart start") != std::string::npos, "V ID missed a fax chart start");
+
+    auto lines = [](bool periodic) {
+        std::vector<int16_t> pcm;
+        double phase = 0;
+        uint32_t seed = 7;
+        for (int n = 0; n < 40 * rate; ++n) {
+            const double x = double(n % 6000) / 6000;
+            const int row = n / 6000;
+            seed = 1664525 * seed + 1013904223;
+            const double gray = periodic ? 0.5 + 0.45 * std::sin(2 * std::numbers::pi * (3 * x + 0.02 * row))
+                                         : double(seed >> 8) / 16777216.0;
+            phase += 2 * std::numbers::pi * (1500 + 800 * gray) / rate;
+            pcm.push_back(int16_t(std::lround(9000 * std::sin(phase))));
+        }
+        return pcm;
+    };
+    const auto middle = zdx::hf::identify_data(lines(true), origin, 1900, 7878100);
+    if (middle.mode != zdx::Mode::Fax || middle.reason.find("120 lines") == std::string::npos)
+        throw std::runtime_error("V ID missed fax by its line rhythm: " + middle.reason);
+    require(!zdx::hf::identify_data(lines(false), origin, 1900, 7878100).mode, "V ID named random FM wideband audio");
+}
+
 void complete() {
     Wave wave;
     wave.period = 6001.25;
@@ -294,6 +328,7 @@ void falseStarts() {
 }
 
 int main() {
+    identification();
     noisyPhasing();
     complete();
     truncated(7.47, false);

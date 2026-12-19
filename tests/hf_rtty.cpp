@@ -1,4 +1,5 @@
 #include "core/hf/hf.hpp"
+#include "core/hf/identify.hpp"
 
 #include <algorithm>
 #include <array>
@@ -187,7 +188,28 @@ void noise_only() {
 }
 } // namespace
 
+// V ID: amateur RTTY away from 2125 Hz is named with the mark it found, in
+// both polarities.
+void identification(bool reverse) {
+    Wave wave;
+    wave.high = 1600;
+    wave.reverse = reverse;
+    wave.noise = 300;
+    wave.tone(true, 40);
+    // LTRS "CQ CQ DE DLABC DLABC K" CR LF, four times.
+    constexpr std::array<uint8_t, 25> codes{31, 14, 23, 4, 14, 23, 4, 9, 1, 4, 9, 18, 3, 25, 14, 4, 9, 18, 3, 25, 14, 4, 15, 8, 2};
+    for (int i = 0; i < 4; ++i)
+        for (auto code : codes) wave.frame(code);
+    wave.tone(true, 40);
+    const auto id = zdx::hf::identify_data(wave.pcm, epoch, 1520, 14080000);
+    if (id.mode != zdx::Mode::RTTY || std::abs(id.tone_hz - 1600) > 6 || id.reverse != reverse ||
+        id.reason.find("DLABC") == std::string::npos)
+        throw std::runtime_error("V ID missed RTTY, its mark or polarity: " + id.reason);
+}
+
 int main() {
+    identification(false);
+    identification(true);
     known_wave(false, false);
     known_wave(false, true);
     known_wave(true, true);

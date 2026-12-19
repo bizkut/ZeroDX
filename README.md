@@ -41,7 +41,7 @@ them. Thresholds and live results are documented in [PLAN.md](PLAN.md).
 [releases](https://github.com/bizkut/ZeroDX/releases) and install it on the Cardputer:
 
 ```bash
-sudo apt install ./ZeroDX_0.20.0_rev1_arm64.deb
+sudo apt install ./ZeroDX_0.20.1_rev1_arm64.deb
 ```
 
 The app appears in the launcher. Settings and logs live in `~/.config/zerodx`.
@@ -63,7 +63,7 @@ The softkey row at the bottom of every screen (keys **4**–**8**) shows what yo
 | **K** | Stop |
 
 While decoding, **A** switches to another mode (keeping the receiver when it can), **V** identifies the signal under
-the cursor, **N** tries the next receiver, **S** picks one, **L** locks it and **R** saves the last minute of audio.
+the cursor (FT8, FT4, JS8, CW, WSPR, RTTY, PSK31/63/125, NAVTEX, SITOR-B, DSC, SSTV and WeatherFax; move it with **F**/**X**), **N** tries the next receiver, **S** picks one, **L** locks it and **R** saves the last minute of audio.
 
 ### Your own receivers
 
