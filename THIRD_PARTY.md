@@ -44,6 +44,7 @@ unmodified Debian 13 binaries, whose source is in the Debian archive.
 | --- | --- | --- |
 | `airband.tsv` | [OurAirports](https://ourairports.com/data/) airports and frequencies | public domain |
 | `ndb.tsv` | OurAirports navaids | public domain |
+| `eibi.tsv` | [EiBi](http://www.eibispace.de/) shortwave schedule by Eike Bierwirth, converted by `tools/eibi_data.py` | free to copy and distribute, also within third-party software (EiBi README, section A) |
 | `countries.bin` | [Natural Earth](https://www.naturalearthdata.com/) 1:50m admin-0 countries, version 5.2.0-pre, commit ca96624a | public domain |
 
 At run time ZeroDX downloads the public receiver lists of [Airspy](https://airspy.com/directory/) and

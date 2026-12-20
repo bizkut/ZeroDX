@@ -3,6 +3,7 @@ foreach(name IN ITEMS ranking search store session directory station schedule hu
     target_link_libraries(test-${name} PRIVATE zdx-reception PkgConfig::SNDFILE Threads::Threads)
     add_test(NAME ${name} COMMAND test-${name})
 endforeach()
+target_compile_definitions(test-schedule PRIVATE ZDX_EIBI_DATA="${PROJECT_SOURCE_DIR}/assets/eibi.tsv")
 foreach(name IN ITEMS rtty psk sstv fax beacon sitor dsc selcal hfdl)
     add_executable(test-hf-${name} hf_${name}.cpp)
     target_link_libraries(test-hf-${name} PRIVATE zdx-hf)

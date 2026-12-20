@@ -91,6 +91,7 @@ target_link_libraries(zdx-ui PUBLIC zdx-hf zdx-display PRIVATE zdx-audio Threads
 target_compile_definitions(zdx-ui PRIVATE ZDX_VERSION="${PROJECT_VERSION}" USE_DESKTOP=$<BOOL:${USE_DESKTOP}>
     ZDX_AIRBAND_PATH="$<IF:$<BOOL:${USE_DESKTOP}>,${PROJECT_SOURCE_DIR}/assets/airband.tsv,/usr/share/zerodx/airband.tsv>"
     ZDX_NDB_PATH="$<IF:$<BOOL:${USE_DESKTOP}>,${PROJECT_SOURCE_DIR}/assets/ndb.tsv,/usr/share/zerodx/ndb.tsv>"
+    ZDX_EIBI_PATH="$<IF:$<BOOL:${USE_DESKTOP}>,${PROJECT_SOURCE_DIR}/assets/eibi.tsv,/usr/share/zerodx/eibi.tsv>"
     ZDX_COUNTRIES_PATH="$<IF:$<BOOL:${USE_DESKTOP}>,${PROJECT_SOURCE_DIR}/assets/countries.bin,/usr/share/zerodx/countries.bin>")
 add_executable(zerodx-app src/app/main.cpp)
 target_link_libraries(zerodx-app PRIVATE zdx-ui zdx-hf-cli)

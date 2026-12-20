@@ -118,6 +118,8 @@ helper also `libliquid-dev`, `libfftw3-dev`, `libglib2.0-dev`, `libconfig++-dev`
 - Listening rules differ by country. Some services (aviation, marine, pagers) may be received but not disclosed;
   ZeroDX keeps pager decoding to recordings only.
 - Positions, schedules and aviation data are for interest only: **not for navigation or safety of life**.
+- Listen names the likely station from the bundled [EiBi](http://www.eibispace.de/) shortwave schedule
+  (*Likely: station [country], language*): a guess from frequency and UTC time, not an identification.
 
 ## License
 

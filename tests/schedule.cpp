@@ -164,6 +164,62 @@ void invalid(const std::filesystem::path& root) {
     reject_change("Night Radio", R"(Night\nRadio)");
     expect_rejected(valid + std::string(2 * 1024 * 1024, ' '));
 }
+void write_eibi(const std::filesystem::path& file, std::string_view rows) {
+    std::ofstream out(file, std::ios::binary);
+    out << "# EiBi B26 2026-10-25 2027-03-29 2026-12-05 http://example/sked-b26.csv\n" << rows;
+    out.close();
+    require(static_cast<bool>(out), "cannot write fixture eibi.tsv");
+}
+
+void eibi(const std::filesystem::path& root) {
+    std::filesystem::remove(root / "schedules.json");
+    const auto local = root / "eibi.tsv", bundled = root / "bundled.tsv";
+    write_eibi(bundled, "9595000\t127\t540\t600\t2026-10-25\t2027-03-29\tBundled Radio [TWN], Mandarin\n");
+    write_eibi(local,
+               // Monday to Friday 07:50-14:00.
+               "3925000\t31\t470\t840\t2026-10-25\t2027-03-29\tWeekday Radio [J], Japanese\n"
+               // Overnight 23:30-00:30, every day.
+               "6000000\t127\t1410\t30\t2026-10-25\t2027-03-29\tNight Radio [CUB], Spanish\n"
+               // 23 December only.
+               "1386000\t127\t870\t900\t2026-12-23\t2026-12-24\tOne Day Radio [D], German\n");
+    {
+        const Schedule schedule(root, bundled);
+        require(schedule.warning.empty(), "valid eibi.tsv reported a warning");
+        const auto info = std::ranges::find(schedule.catalogs, std::string("EiBi"), &zdx::CatalogInfo::name);
+        require(info != schedule.catalogs.end() && info->version == "B26" && info->entries == 3 &&
+                info->updated == utc(2026, 12, 5), "EiBi catalog info");
+        require(has(schedule, 3925000, utc(2026, 12, 21, 8), "Weekday Radio [J], Japanese"), "weekday row missed (Monday)");
+        require(!has(schedule, 3925000, utc(2026, 12, 26, 8), "Weekday Radio [J], Japanese"), "weekday row matched a Saturday");
+        require(!has(schedule, 3925000, utc(2027, 3, 29, 8), "Weekday Radio [J], Japanese"), "row matched after the season");
+        require(!has(schedule, 3925000, utc(2026, 12, 21, 14), "Weekday Radio [J], Japanese"), "end minute is exclusive");
+        require(has(schedule, 6000000, utc(2026, 12, 22, 0, 15), "Night Radio [CUB], Spanish"), "overnight row missed after midnight");
+        require(has(schedule, 1386000, utc(2026, 12, 23, 14, 40), "One Day Radio [D], German") &&
+                !has(schedule, 1386000, utc(2026, 12, 24, 14, 40), "One Day Radio [D], German"), "single-date row");
+        require(!has(schedule, 9595000, utc(2026, 12, 21, 9, 30), "Bundled Radio [TWN], Mandarin"),
+                "the bundled file was used although the configuration folder has one");
+    }
+    std::filesystem::remove(local);
+    {
+        const Schedule schedule(root, bundled);
+        require(has(schedule, 9595000, utc(2026, 12, 21, 9, 30), "Bundled Radio [TWN], Mandarin"), "bundled eibi.tsv not used");
+    }
+    // A malformed row drops the whole EiBi catalog, never the built-ins.
+    write_eibi(local, "3925000\t31\t470\t840\t2026-10-25\t2027-03-29\tGood [J], Japanese\n"
+                      "3925000\t31\t470\t470\t2026-10-25\t2027-03-29\tBad [J], Japanese\n");
+    {
+        const Schedule schedule(root, bundled);
+        require(schedule.warning == "Ignoring eibi.tsv line 3: bad row", "malformed eibi.tsv warning");
+        require(!has(schedule, 3925000, utc(2026, 12, 21, 8), "Good [J], Japanese"), "partial EiBi catalog kept");
+        require(has(schedule, 20000000, utc(2024, 3, 1), "WWV"), "malformed eibi.tsv removed built-ins");
+    }
+    std::filesystem::remove(local);
+    std::filesystem::remove(bundled);
+    // The packaged data.
+    const Schedule shipped({}, ZDX_EIBI_DATA);
+    const auto info = std::ranges::find(shipped.catalogs, std::string("EiBi"), &zdx::CatalogInfo::name);
+    require(shipped.warning.empty() && info != shipped.catalogs.end() && info->entries > 5000, "bundled eibi.tsv");
+    require(has(shipped, 3925000, utc(2026, 12, 21, 8), "Radio Nikkei 1 [J], Japanese"), "bundled data lacks Radio Nikkei");
+}
 } // namespace
 
 int main() {
@@ -171,4 +227,5 @@ int main() {
     builtins(temp.path);
     imports(temp.path);
     invalid(temp.path);
+    eibi(temp.path);
 }

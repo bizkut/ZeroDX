@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <fstream>
 #include <initializer_list>
@@ -157,6 +158,37 @@ int minute(json_object* row, const char* key, bool end) {
     throw std::invalid_argument(std::string("invalid UTC time: ") + key);
 }
 
+// "YYYY-MM-DD" -> epoch day.
+int64_t iso_day(std::string_view text) {
+    int y = 0, m = 0, d = 0;
+    if (text.size() != 10 || text[4] != '-' || text[7] != '-' ||
+        std::from_chars(text.data(), text.data() + 4, y).ptr != text.data() + 4 ||
+        std::from_chars(text.data() + 5, text.data() + 7, m).ptr != text.data() + 7 ||
+        std::from_chars(text.data() + 8, text.data() + 10, d).ptr != text.data() + 10)
+        throw std::invalid_argument("bad date");
+    const std::chrono::year_month_day date{std::chrono::year(y), std::chrono::month(unsigned(m)), std::chrono::day(unsigned(d))};
+    if (!date.ok()) throw std::invalid_argument("bad date");
+    return std::chrono::sys_days(date).time_since_epoch().count();
+}
+
+int number(std::string_view text, int min, int max) {
+    int value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || value < min || value > max)
+        throw std::invalid_argument("bad number");
+    return value;
+}
+
+std::vector<std::string_view> split(std::string_view line, char separator) {
+    std::vector<std::string_view> out;
+    for (std::size_t start = 0;;) {
+        const auto end = line.find(separator, start);
+        out.push_back(line.substr(start, end - start));
+        if (end == std::string_view::npos) return out;
+        start = end + 1;
+    }
+}
+
 int weekdays(json_object* row) {
     auto* list = field(row, "weekdays");
     const auto n = array_size(list, 1, 7, "weekdays");
@@ -170,7 +202,7 @@ int weekdays(json_object* row) {
 }
 } // namespace
 
-Schedule::Schedule(const std::filesystem::path& root) {
+Schedule::Schedule(const std::filesystem::path& root, const std::filesystem::path& bundled) {
     const auto time_signals = [this](const char* station, std::initializer_list<int> frequencies,
                                     int start = 0, int end = minutes_per_day,
                                     int64_t first = std::numeric_limits<int64_t>::min(),
@@ -225,6 +257,49 @@ Schedule::Schedule(const std::filesystem::path& root) {
         rows.push_back({hz,all_weekdays,0,1440,epoch_day(2026,9,3),INT64_MAX,"VOLMET","Shannon"});
     source("AirNav Ireland", "GEN 3.5 / 2026-09-03",voice);
 
+    // EiBi shortwave schedule (tools/eibi_data.py; free to copy and distribute):
+    // a newer season in the configuration folder replaces the bundled one.
+    // Header "# EiBi <season> <from> <until> <updated> <url>", rows
+    // "<Hz> <weekday mask> <start min> <end min> <from> <until> <station>".
+    std::filesystem::path eibi = root.empty() ? std::filesystem::path() : root / "eibi.tsv";
+    if (std::error_code ec; eibi.empty() || !std::filesystem::is_regular_file(eibi, ec)) eibi = bundled;
+    if (!eibi.empty()) {
+        const auto first = rows.size();
+        std::size_t line_number = 0;
+        try {
+            const auto text = read_file(eibi);
+            CatalogInfo info{"EiBi", "", 0, 0};
+            for (std::size_t start = 0; start < text.size();) {
+                auto end = text.find('\n', start);
+                if (end == std::string::npos) end = text.size();
+                const std::string_view line(text.data() + start, end - start);
+                start = end + 1;
+                ++line_number;
+                if (line.empty()) continue;
+                if (line_number == 1) {
+                    const auto head = split(line, ' ');
+                    if (head.size() < 6 || head[0] != "#" || head[1] != "EiBi") throw std::invalid_argument("not an EiBi file");
+                    info.version = std::string(head[2]);
+                    info.updated = iso_day(head[5]) * seconds_per_day;
+                    continue;
+                }
+                const auto f = split(line, '\t');
+                if (f.size() != 7 || f[6].empty() || f[6].size() > 128) throw std::invalid_argument("bad row");
+                const int begin = number(f[2], 0, minutes_per_day - 1), stop = number(f[3], 1, minutes_per_day);
+                const int64_t from = iso_day(f[4]), until = iso_day(f[5]);
+                if (begin == stop || from >= until) throw std::invalid_argument("bad row");
+                rows.push_back({number(f[0], 1, std::numeric_limits<int>::max()), number(f[1], 1, all_weekdays),
+                                begin, stop, from, until, "Broadcast", std::string(f[6])});
+            }
+            if (line_number < 2) throw std::invalid_argument("no rows");
+            info.entries = static_cast<int>(rows.size() - first);
+            catalogs.push_back(std::move(info));
+        } catch (const std::invalid_argument& error) {
+            rows.resize(first);
+            warning = "Ignoring " + eibi.filename().string() + " line " + std::to_string(line_number) + ": " + error.what();
+        }
+    }
+
     const auto file = root / "schedules.json";
     const auto built_in_catalogs = catalogs.size();
     const auto built_in_rows = rows.size();
@@ -273,7 +348,8 @@ Schedule::Schedule(const std::filesystem::path& root) {
     } catch (const std::invalid_argument& error) {
         rows.resize(built_in_rows);
         catalogs.resize(built_in_catalogs);
-        warning = "Ignoring schedules.json";
+        if (!warning.empty()) warning += "; ";
+        warning += "Ignoring schedules.json";
         if (catalog_number) warning += " catalog " + std::to_string(catalog_number);
         if (row_number) warning += " row " + std::to_string(row_number);
         warning += ": ";

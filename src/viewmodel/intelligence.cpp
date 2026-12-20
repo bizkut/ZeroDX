@@ -17,7 +17,7 @@ std::string position(Point p) {
 
 void Controller::init_dx() {
     auto& dx = model.dx;
-    dx.schedule.emplace(options.root);
+    dx.schedule.emplace(options.root, ZDX_EIBI_PATH);
     dx.hunter.watch(store.get("hunter.watch"));
     dx.hunter.new_countries = store.get("hunter.new", "1") == "1";
     const auto bands = store.get("hunter.bands", "7");

@@ -382,7 +382,9 @@ void Controller::listen_tick(Clock::time_point now) {
         v.schedule_time=utc;
         auto matches=model.dx.schedule->likely(tuning.dial,utc);
         std::string hint;
-        if (!matches.empty()) hint="Schedule: "+matches.front().station+" (hint)";
+        // A schedule match is a guess, not an identification. The line clips,
+        // so the station name comes first.
+        if (!matches.empty()) hint="Likely: "+matches.front().station;
         if (hint!=v.hint) { v.hint=std::move(hint); dirty=true; }
     }
     if (v.source && listen_deadline!=Clock::time_point{} && now>=listen_deadline) {

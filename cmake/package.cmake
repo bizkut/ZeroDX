@@ -46,6 +46,7 @@ install(FILES
 install(FILES "${PROJECT_BINARY_DIR}/generated/package/permissions.json"
     "${PROJECT_SOURCE_DIR}/assets/airband.tsv"
     "${PROJECT_SOURCE_DIR}/assets/ndb.tsv"
+    "${PROJECT_SOURCE_DIR}/assets/eibi.tsv"
     "${PROJECT_SOURCE_DIR}/assets/countries.bin"
     DESTINATION share/zerodx COMPONENT ZeroDXRuntime)
 # Debian notices: the GPL text and the third-party inventory.
