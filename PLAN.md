@@ -441,6 +441,19 @@ FT8, FT4 and JS8 Normal require a complete aligned slot and a matching decode at
 - **SSTV** needs a VIS header and 16 lines in sync. **WeatherFax** needs either a chart start and 8 lines, or, in the middle of a chart, the 120 lines-per-minute rhythm: the frequency deviation repeats every 0.5 s, and the signal must occupy at least 500 Hz of 1300–2500 Hz.
 - **Switch** keeps the dial and starts the decoder at the measured tone and polarity. **A** to another mode clears them.
 - A decoder-confirmed data mode outranks CW and WSPR, whose keying and sync patterns FSK can also show (one RTTY tone keys on and off). FT8, FT4 and JS8 results stand.
+- *Live (desktop CLI, Heppen KiwiSDR, 20 Dec 2026, 07:48-08:00 UTC, 120 s each, V ID on the last 60 s):*
+
+  | Capture | On air (ground truth) | V ID |
+  | --- | --- | --- |
+  | 14.070 MHz | PSK31 at 1491 Hz, decoder: "IV3EPM de RW3QW Igor" | **PSK31** with that text (first minute; idle carrier in the last: no PSK text) |
+  | 14.070 MHz | MFSK at 2.39-2.61 kHz (about 10 tones, 17 changes/s; not decodable here) | was CW with junk; now Unknown |
+  | 7.022 MHz | contest CW at 500, 1500, 2000, 2416 Hz (decoder: GD4EIP 5NN 28 TU...) | **CW** at all four (29-70 Hz wide) |
+  | 8.4145 MHz | DSC call, decoder: malformed | was CW; now Unknown, "FSK 165 Hz shift" (speed misread as 2000 Bd) |
+  | 7.880 MHz | DWD fax frequency: a pulsed tone at 2320 Hz, no chart | was CW ("E E E N T T T E"); now Unknown |
+  | 10.1008 MHz | DWD RTTY, 50 Bd 450 Hz (published schedule; no decoder here) | still **CW** (85 Hz wide: one keyed tone of the pair). Known limit |
+  | 518 kHz, 14.083, 14.230 MHz | no NAVTEX, RTTY or SSTV in the window | inconclusive |
+
+  Fixes from this: a CW result needs a narrow signal (120 Hz at most) and a decoded word of two or more characters not only E, T and I. FSK-specific tuning was tried and reverted: without decoded ground truth for DSC and the 50 Bd RTTY it could not be validated. *Tests:* `tests/signal_id.cpp` keeps a pulsed E/T/I-only tone and an 8-tone MFSK signal from being called CW (each fails without its rule).
 - *Tests:* each decoder's own test names its mode on a signal off the default tone (RTTY in both polarities, NAVTEX reversed, raw SITOR-B without a bulletin, DSC, all three PSK rates, SSTV Scottie S1, fax chart start and fax rhythm); noise, a plain carrier, random wideband audio and an SSTV picture without its header name no mode. `tests/data_ui.cpp` identifies RTTY while the PSK31 decoder runs, switches, decodes, then switches to WeatherFax. None of this has been qualified on off-air signals yet.
 
 Silence, competing signals and unrecognized modulation can return **Unknown**. A schedule hit is a separate hint at the cursor's RF frequency, not a decoded identity. Untagged recordings have no schedule hint. Identification never creates log entries or starts another connection on its own.
