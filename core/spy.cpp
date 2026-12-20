@@ -5,6 +5,8 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <utility>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -169,6 +171,11 @@ void receive_spy(const std::string& host, int port, uint32_t center_hz, IqSink s
     // for the combined tuning/decimation change.
     set(tcp, iq_frequency, center_hz);
     set(tcp, iq_decimation, decimation);
+    // Even with control, a centre outside the range the server reports at
+    // full bandwidth is ignored (CB at 27.185 MHz on Airspy One servers whose
+    // range starts at 27.4 or 28 MHz; sending it again after decimation did
+    // not help). Name that range if the server does not confirm.
+    const auto range = std::pair{sync->min_center, sync->max_center};
     // Airspy One and RTL servers leave scaling to the client: without IQ
     // digital gain, decimated samples sit near zero (a forced 8-bit stream
     // quantizes to silence). Start from SDR++'s rule, +3.01 dB per decimation
@@ -199,8 +206,15 @@ void receive_spy(const std::string& host, int port, uint32_t center_hz, IqSink s
     size_t seen = 0, drop = 0;
     double energy = 0;
     for (;;) {
-        if (!confirmed && unconfirmed++ == max_setup_messages)
+        if (!confirmed && unconfirmed++ == max_setup_messages) {
+            if (center_hz < range.first || center_hz > range.second) {
+                char text[64]; // fits the Listen line (about 43 characters)
+                std::snprintf(text, sizeof text, "SpyServer tunes only %.3f-%.3f MHz", range.first / 1e6,
+                              range.second / 1e6);
+                throw std::runtime_error(text);
+            }
             throw std::runtime_error("SpyServer did not confirm requested IQ frequency");
+        }
         const auto msg = read_message(tcp, body);
         if (msg.stream == status_stream && msg.type == client_sync) {
             sync = parse_sync(msg.body);

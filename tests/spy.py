@@ -45,10 +45,12 @@ def exchange(conn, case):
         assert kind == 0 and hello == words(VERSION) + b'ZeroDX'
         # Stage 4 gives 12 kHz; stage 5 is too narrow. The device range includes the dial.
         # 'airspyone': an Airspy One (device 1, gain index 0-21) we control, at gain 5.
+        # 'edge': a server we control whose range stops below the dial; like
+        # SpyServer it ignores the centre and never confirms it.
         one = case == 'airspyone'
         setup = message(0, words(1 if one else 2, 1, 192_000, 192_000, 5, 0, 21 if one else 0, 500_000,
                                  30_000_000, 12 if one else 16, 1, 0)) + \
-            sync(restricted=case == 'restricted', control=int(one), gain=5 if one else 0)
+            sync(restricted=case in ('restricted', 'edge'), control=int(one or case == 'edge'), gain=5 if one else 0)
         conn.sendall(setup[:7])
         conn.sendall(setup[7:])
         if case == 'restricted':
@@ -59,8 +61,8 @@ def exchange(conn, case):
         gains = [(2, 14), (103, 19)] if one else []
         for setting, value in [(0, 1), (101, FREQUENCY), (102, 4), *gains, (100, 2), (1, 1)]:
             assert command(stream) == (2, words(setting, value)), (setting, value)
-        if case == 'unconfirmed':
-            conn.sendall(sync() + iq(71, 1) * 65)
+        if case in ('unconfirmed', 'edge'):
+            conn.sendall(sync(restricted=case == 'edge', control=int(case == 'edge')) + iq(71, 1) * 65)
             return
         if case == 'oversized':
             conn.sendall(words(VERSION, 101, 1, 71, (1 << 20) + 1))
@@ -88,7 +90,7 @@ def exchange(conn, case):
             pass  # The client may finish its slot before every block is queued.
 
 
-for case in ['restricted', 'unconfirmed', 'oversized', 'valid', 'decode', 'airspyone']:
+for case in ['restricted', 'unconfirmed', 'oversized', 'valid', 'edge', 'decode', 'airspyone']:
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         listener.listen(1)
@@ -114,7 +116,8 @@ for case in ['restricted', 'unconfirmed', 'oversized', 'valid', 'decode', 'airsp
     if case == 'valid':
         assert proc.returncode == 0 and err.count('slot_ms=') == 1 and 'messages=0' in err, err
     else:
-        diagnostic = {'restricted': 'restricted', 'unconfirmed': 'confirm', 'oversized': 'oversized'}[case]
+        diagnostic = {'restricted': 'restricted', 'unconfirmed': 'confirm', 'oversized': 'oversized',
+                      'edge': 'SpyServer tunes only 14.060-14.070 MHz'}[case]
         assert proc.returncode == 1 and diagnostic in err and 'slot_ms=' not in err, err
     if case == 'restricted':  # the live window reaches the caller before the refusal
         assert 'tuning window 14060000-14070000 Hz' in err, err
