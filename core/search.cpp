@@ -20,6 +20,7 @@ Action Search::begin(Request controls, std::vector<Candidate> list, Time now) {
     index = 0;
     attempts = windows = 0;
     retried = had_stream = false;
+    retry_at = {};
     deadline = now + budget(request.mode);
     if (!current()) {
         ++generation;
@@ -32,7 +33,12 @@ Action Search::begin(Request controls, std::vector<Candidate> list, Time now) {
 
 Action Search::start(Time now) {
     ++generation;
-    if (!retried) ++attempts;
+    if (!retried) {
+        ++attempts;
+        held = now;
+        streamed_here = false;
+        reconnects = 0;
+    }
     started = now;
     windows = 0;
     status = current()->receiver.source == Source::Replay ? Status::Replay : Status::Connecting;
@@ -97,12 +103,14 @@ Action Search::advance(Time now, bool manual) {
     }
     index = next;
     retried = false;
+    retry_at = {};
     return start(now);
 }
 
 Action Search::next(Time now) { return advance(now, true); }
 Action Search::cancel() {
     ++generation;
+    retry_at = {};
     status = Status::Cancelled;
     note = "Stopped";
     return Action::Stop;
@@ -117,7 +125,8 @@ void Search::stream(uint64_t id, bool gap, bool signal) {
     }
     if (status == Status::Connecting) {
         status = Status::Streaming;
-        had_stream = true;
+        had_stream = streamed_here = true;
+        reconnects = 0;
     }
     if (signal && status == Status::Streaming) status = Status::Signal;
 }
@@ -151,6 +160,21 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
         retried = true;
         return start(now);
     }
+    // Locked on a receiver that has streamed: keep reconnecting, waiting 5,
+    // 10, 20, 40 then 60 s, until the server's published session limit
+    // (counted from the first connection) or K. A receiver that never
+    // streamed still gets one retry only.
+    if (status != Status::Replay && !request.locked.empty() && streamed_here) {
+        const int limit = current()->receiver.session_seconds;
+        if (limit <= 0 || now - held < seconds(limit)) {
+            const int wait = std::min(60, 5 << std::min(reconnects, 3));
+            ++reconnects;
+            retry_at = now + seconds(wait);
+            status = Status::Connecting;
+            note = reason + ". Reconnecting in " + std::to_string(wait) + " s";
+            return Action::None;
+        }
+    }
     note = std::move(reason);
     status = Status::Failed;
     const auto& bad = current()->receiver.id;
@@ -162,7 +186,8 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
 Action Search::update(Time now) {
     if (!active() || status == Status::Replay) return Action::None;
     const auto duration = now - started;
-    if (int limit = current()->receiver.session_seconds; limit > 0 && duration >= seconds(limit)) {
+    if (int limit = current()->receiver.session_seconds; limit > 0 && now - held >= seconds(limit)) {
+        retry_at = {};
         note = "Receiver session expired";
         status = Status::Failed;
         // Respect a server time limit, even if other bands on it were ranked.
@@ -170,6 +195,12 @@ Action Search::update(Time now) {
         trials.erase(std::remove_if(trials.begin() + index + 1, trials.end(),
             [&](const Candidate& pair) { return pair.receiver.id == id; }), trials.end());
         return advance(now, false);
+    }
+    if (retry_at != Time{}) {
+        if (now < retry_at) return Action::None;
+        retry_at = {};
+        deadline = now + budget(request.mode);
+        return start(now);
     }
     if (status == Status::Confirmed || status == Status::Quiet) return Action::None;
     if (now >= deadline) {

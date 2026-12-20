@@ -49,6 +49,34 @@ int main() {
     check(s.next(now)==Action::None, "locked NEXT");
     check(s.failed(s.generation,"disconnect",now)==Action::Start && s.current()->receiver.id==a.id, "locked reconnect");
     check(s.failed(s.generation,"disconnect",now)==Action::Stop, "bounded reconnect");
+    // Locked on a receiver that streamed: after the immediate retry, it keeps
+    // reconnecting with growing waits, the same generation never restarting early.
+    s.begin(fixed,{list.front()},now);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,"drop",now+1s)==Action::Start, "first locked drop reconnects at once");
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,"drop",now+2s)==Action::None && s.status==Status::Connecting && s.active(),
+          "locked drop gave up instead of waiting to reconnect");
+    check(s.update(now+6s)==Action::None && s.update(now+7s)==Action::Start && s.current()->receiver.id==a.id,
+          "reconnect not after 5 s on the same receiver");
+    check(s.failed(s.generation,"refused",now+8s)==Action::None && s.update(now+17s)==Action::None &&
+          s.update(now+18s)==Action::Start, "second wait is not 10 s");
+    s.cancel();
+    check(s.update(now+600s)==Action::None && !s.active(), "K did not end reconnecting");
+    // A published limit counts from the first connection: reconnects never extend it.
+    auto limited = a;
+    limited.session_seconds = 60;
+    s.begin(fixed,{{limited,list[0].dial}},now);
+    s.stream(s.generation,false,false);
+    s.failed(s.generation,"drop",now+10s);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,"drop",now+20s)==Action::None, "drop inside the limit did not wait to reconnect");
+    check(s.update(now+60s)==Action::Stop && s.status==Status::Failed, "reconnecting outlived the session limit");
+    s.begin(fixed,{{limited,list[0].dial}},now);
+    s.stream(s.generation,false,false);
+    s.failed(s.generation,"drop",now+10s);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,"drop",now+61s)==Action::Stop, "drop after the limit reconnected");
     s.begin(fixed,{list.front()},now);
     s.lock(false);
     s.alternatives({list.front(),list[1]});

@@ -35,7 +35,12 @@ private:
     std::vector<Candidate> trials;
     size_t index = 0;
     bool retried = false, had_stream = false;
-    Time deadline{}, started{};
+    // Locked receiver: whether it streamed this session, reconnects in a row,
+    // when the next one is due, and when the session on it began (kept across
+    // reconnects, so a server's time limit counts the whole session).
+    bool streamed_here = false;
+    int reconnects = 0;
+    Time deadline{}, started{}, held{}, retry_at{};
     Action advance(Time now, bool manual);
     Action start(Time now);
 };
