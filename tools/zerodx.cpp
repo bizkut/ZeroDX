@@ -290,15 +290,32 @@ private:
             if (!std::isfinite(rate) || rate < 8000) throw std::runtime_error("bad receiver sample rate");
             return now.count() - opt_.delay_ms * 12 - std::llround(n * double(sample_rate) / rate);
         };
+        // kiwi-iq: a packet's trusted GPS time replaces the estimate (and --delay-ms).
+        std::optional<std::pair<uint32_t, int64_t>> gps;
+        bool told = false;
         if (opt_.command == "kiwi") {
             receive_kiwi(cfg, [&](auto seq, auto rate, auto pcm) {
                 return push(seq, rate, timestamp(pcm.size(), rate), pcm);
             });
         } else {
             auto sink = [&](auto seq, auto rate, auto samples) {
-                return iq(seq, rate, timestamp(samples.size(), rate), samples);
+                auto tick = timestamp(samples.size(), rate);
+                const bool anchor = !told; // the first packet anchors the slots
+                told = true;
+                if (gps && gps->first == seq) {
+                    const auto first = duration_cast<duration<int64_t, std::ratio<1, sample_rate>>>(nanoseconds(gps->second));
+                    if (anchor) {
+                        const auto end = nanoseconds(gps->second) + nanoseconds(std::llround(samples.size() * 1e9 / rate));
+                        std::cerr << "UTC from KiwiSDR GPS; packet arrived "
+                                  << duration_cast<milliseconds>(system_clock::now().time_since_epoch() - end).count()
+                                  << " ms after its last sample\n";
+                    }
+                    tick = first.count();
+                }
+                return iq(seq, rate, tick, samples);
             };
-            if (opt_.command == "kiwi-iq") receive_kiwi_iq(cfg, sink);
+            if (opt_.command == "kiwi-iq")
+                receive_kiwi_iq(cfg, sink, [&](uint32_t seq, int64_t utc_ns) { gps.emplace(seq, utc_ns); });
             else if (opt_.command == "spy")
                 receive_spy(opt_.source, opt_.port, opt_.frequency, sink, 12000, false, [](uint32_t low, uint32_t high) {
                     std::cerr << "SpyServer tuning window " << low << "-" << high << " Hz\n";

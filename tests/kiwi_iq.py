@@ -6,7 +6,10 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from iq_signal import ft4_iq
+
+GPS_EPOCH, LEAP, WEEK = 315_964_800, 18, 604_800
 
 
 def frame(body):
@@ -26,7 +29,14 @@ def snd(seq, flags, payload):
     return frame(b'SND' + struct.pack('<BI', flags, seq) + b'\x01\x80' + payload)
 
 
-def exchange(conn, bad_packet, decode):
+def gps_stamp(utc):
+    """Firmware SND IQ header prefix for a first sample at Unix time utc."""
+    gps = utc - GPS_EPOCH + LEAP
+    sec = int(gps % WEEK)
+    return struct.pack('<BBII', 1, 0, sec, int(round((gps % 1) * 1e9)) % 1_000_000_000)
+
+
+def exchange(conn, bad_packet, decode, start=None):
     conn.settimeout(4)
     with conn.makefile('rb') as stream:
         request = stream.readline()
@@ -65,16 +75,18 @@ def exchange(conn, bad_packet, decode):
             conn.sendall(snd(1000, 0x08, gps + bytes(2048)) + bad_packet)
             return
         try:
-            for seq, start in enumerate(range(0, 31 * 12000, 512), 1000):
-                size = min(512, 31 * 12000 - start)
+            for seq, first in enumerate(range(0, 31 * 12000, 512), 1000):
+                size = min(512, 31 * 12000 - first)
                 flags = 0x08 | (0x80 if seq % 2 else 0)
-                conn.sendall(snd(seq, flags, gps + bytes(size * 4)))
+                # 'start': like the firmware, a zero first stamp, then GPS times.
+                stamp = gps if start is None else (bytes(10) if seq == 1000 else gps_stamp(start + first / 12000))
+                conn.sendall(snd(seq, flags, stamp + bytes(size * 4)))
         except (BrokenPipeError, ConnectionResetError):
             # The client stops as soon as it has one complete slot.
             pass
 
 
-def run(bad_packet=None, decode=False):
+def run(bad_packet=None, decode=False, start=None):
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         listener.listen(1)
@@ -88,7 +100,7 @@ def run(bad_packet=None, decode=False):
             try:
                 conn, _ = listener.accept()
                 with conn:
-                    exchange(conn, bad_packet, decode)
+                    exchange(conn, bad_packet, decode, start)
                     out, err = proc.communicate(timeout=5)
             finally:
                 if proc.poll() is None:
@@ -103,6 +115,18 @@ code, out, err = run()
 slots = [line for line in err.splitlines() if line.startswith('FT8 slot_ms=')]
 assert code == 0 and not out and len(slots) == 1 and ' messages=0 ' in slots[0], (code, out, err)
 assert 'discontinuity' not in err, err
+# Its stamps (day 1, 10:17 UTC of some GPS week) are not near the arrival time.
+assert 'KiwiSDR GPS' not in err, err
+
+# Stamps 3 s behind the arrival: the slots follow the GPS time, not the arrival.
+start = time.time() - 3.0
+code, out, err = run(start=start)
+slots = [line for line in err.splitlines() if line.startswith('FT8 slot_ms=')]
+assert code == 0 and not out and len(slots) == 1 and 'discontinuity' not in err, (code, out, err)
+late = [line for line in err.splitlines() if line.startswith('UTC from KiwiSDR GPS; packet arrived ')]
+assert len(late) == 1 and 2800 <= int(late[0].split()[6]) <= 3200, err
+first_slot = (int(start) // 15 + 1) * 15 * 1000
+assert slots[0].startswith(f'FT8 slot_ms={first_slot} '), (first_slot, slots, err)
 
 code, out, err = run(snd(1001, 0, bytes(1024)))
 assert code == 1 and not out and 'mono SND audio for IQ mode' in err, (code, out, err)

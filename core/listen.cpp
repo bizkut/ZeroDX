@@ -92,11 +92,13 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
     },std::move(options));
     using namespace std::chrono;
     using Ticks=duration<int64_t,std::ratio<1,sample_rate>>;
+    std::optional<std::pair<uint32_t,int64_t>> gps; // a KiwiSDR packet's trusted GPS time
     auto sink=[&](uint32_t seq,double rate,std::span<const IQ> iq){
         if (stop.stop_requested()) return false;
         if (!std::isfinite(rate) || rate<10000) throw std::runtime_error("Bad IQ sample rate");
         // The demodulator anchors this estimate only on a new segment.
-        auto tick=duration_cast<Ticks>(system_clock::now().time_since_epoch()).count()-
+        auto tick=gps && gps->first==seq ? duration_cast<Ticks>(nanoseconds(gps->second)).count() :
+                  duration_cast<Ticks>(system_clock::now().time_since_epoch()).count()-
                   std::llround(iq.size()*double(sample_rate)/rate);
         return demod.push(seq,rate,tick,iq);
     };
@@ -104,7 +106,8 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
     try {
         if (r.source==Source::Kiwi || r.source==Source::KiwiIQ) {
             const char* password=std::getenv("ZERODX_KIWI_PASSWORD");
-            receive_kiwi_iq({r.host,port(8073),tuning.dial,password?password:""},sink);
+            receive_kiwi_iq({r.host,port(8073),tuning.dial,password?password:""},sink,
+                            [&gps](uint32_t seq,int64_t utc_ns){ gps.emplace(seq,utc_ns); });
         } else if (r.source==Source::Spy) {
             receive_spy(r.host,port(5555),tuning.dial,sink,listen_rate(tuning,tap),r.public_directory);
         } else {

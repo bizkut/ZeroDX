@@ -16,9 +16,41 @@ std::string refused(const std::string& host, std::string_view location) {
         return e.what();
     }
 }
+
+// GPS time of an IQ packet's first sample (kiwi_gps_utc_ns).
+void gps_time() {
+    constexpr int64_t s = 1'000'000'000;
+    // Captured from jk1lot on 2026-12-21: age 2, 51020.805814998 s into the
+    // GPS week, 512 samples, received at Unix 1797775802.968770 (Mac on NTP).
+    const int64_t arrival = 1'797'775'802'968'770'000;
+    const auto first = kiwi_gps_utc_ns(2, 51020, 805814998, 512, 12000, arrival);
+    // GPS week 2450 starts at Unix 1797724800 + 18 s leap; 51020.805814998 - 18.
+    require(first && *first == 1'797'724'800 * s + 51002 * s + 805814998, "captured stamp");
+    const int64_t end = *first + 512 * s / 12000;
+    require(arrival - end > 0 && arrival - end < s / 5, "captured stamp arrives about 120 ms later");
+    require(!kiwi_gps_utc_ns(0, 0, 0, 512, 12000, arrival), "zeros: first packet or withheld");
+    require(!kiwi_gps_utc_ns(255, 51020, 805814998, 512, 12000, arrival), "255: no GPS clock");
+    require(!kiwi_gps_utc_ns(252, 51020, 805814998, 512, 12000, arrival), "252: capped age, staleness unknown");
+    require(kiwi_gps_utc_ns(251, 51020, 805814998, 512, 12000, arrival) == first, "age below the cap");
+    // UTC instead of GPS time from a server would be 18 s off: refused.
+    require(!kiwi_gps_utc_ns(2, 51002, 805814998, 512, 12000, arrival), "UTC-labelled stamp");
+    require(kiwi_gps_utc_ns(2, 51020, 805814998, 512, 12000, arrival + 4 * s) == first, "4 s late");
+    require(!kiwi_gps_utc_ns(2, 51020, 805814998, 512, 12000, arrival + 6 * s), "6 s late");
+    require(!kiwi_gps_utc_ns(2, 51026, 805814998, 512, 12000, arrival), "6 s early");
+    require(!kiwi_gps_utc_ns(2, 604800, 0, 512, 12000, arrival) && !kiwi_gps_utc_ns(2, 1, s, 512, 12000, arrival),
+            "out-of-range fields");
+    // Across the week boundary: stamped at the end of the old week, received
+    // 1 s into the new one (GPS week 2451 starts at Unix 1798329600 + 18 s leap).
+    const int64_t week_start = (1'798'329'600 - 18) * s;
+    require(kiwi_gps_utc_ns(1, 604799, 500000000, 512, 12000, week_start + s) ==
+                week_start - s / 2, "stamp from the previous week");
+    require(kiwi_gps_utc_ns(1, 0, 400000000, 512, 12000, week_start - s / 2) == week_start + 4 * s / 10,
+            "stamp from the next week");
+}
 }
 
 int main() try {
+    gps_time();
     // The two hops public proxy receivers answered with on 19 December 2026.
     auto a = kiwi_redirect("21818.proxy.kiwisdr.com", 8073, "http://21818.proxy2.kiwisdr.com/ws/kiwi/1/snd");
     require(a.host == "21818.proxy2.kiwisdr.com" && a.port == 80 && a.path == "/ws/kiwi/1/snd", "first proxy hop");

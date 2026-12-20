@@ -791,8 +791,8 @@ class KiwiReceiver {
     using Sample = std::conditional_t<kIq, std::complex<float>, int16_t>;
 
 public:
-    KiwiReceiver(const KiwiConfig& config, Sink sink)
-        : config_(config), sink_(std::move(sink)), ws_(config) {}
+    KiwiReceiver(const KiwiConfig& config, Sink sink, KiwiClock clock = {})
+        : config_(config), sink_(std::move(sink)), clock_(std::move(clock)), ws_(config) {}
 
     void run() {
         ws_.handshake(config_.host, config_.port);
@@ -1045,13 +1045,49 @@ private:
         }
         last_samples_ = Clock::now();
         streaming_ = true;
+        if constexpr (kIq) {
+            if (clock_) {
+                const auto word = [&](size_t at) {
+                    const uint8_t* p = message.data() + kSndHeader + at;
+                    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+                };
+                const auto arrival = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                return deliver(seq, kiwi_gps_utc_ns(message[kSndHeader], word(2), word(6), samples_.size(),
+                                                    sample_rate_, arrival));
+            }
+        }
+        return sink_(seq, sample_rate_, std::span<const Sample>(samples_));
+    }
+
+    // The first packet carries no time: hold it and date it from the next.
+    bool deliver(uint32_t seq, std::optional<int64_t> time) {
+        if (!time && !first_seen_) {
+            first_seen_ = true;
+            held_ = samples_;
+            held_seq_ = seq;
+            return true;
+        }
+        first_seen_ = true;
+        if (held_seq_) {
+            const uint32_t held = *held_seq_;
+            held_seq_.reset();
+            if (time && seq == held + 1u)
+                clock_(held, *time - std::llround(double(held_.size()) * 1e9 / sample_rate_));
+            if (!sink_(held, sample_rate_, std::span<const Sample>(held_))) return false;
+        }
+        if (time) clock_(seq, *time);
         return sink_(seq, sample_rate_, std::span<const Sample>(samples_));
     }
 
     const KiwiConfig& config_;
     Sink sink_;
+    KiwiClock clock_;
     WsConnection ws_;
     std::vector<Sample> samples_;
+    std::vector<Sample> held_;
+    std::optional<uint32_t> held_seq_;
+    bool first_seen_ = false;
     bool setup_sent_ = false;
     bool ar_ok_sent_ = false;
     bool have_audio_rate_ = false;
@@ -1068,7 +1104,7 @@ private:
 };
 
 template <typename Sink>
-void receive(const KiwiConfig& config, Sink sink) {
+void receive(const KiwiConfig& config, Sink sink, KiwiClock clock = {}) {
     if (config.host.empty()) throw std::runtime_error("KiwiSDR host is empty");
     if (config.port <= 0 || config.port > 65535) {
         throw std::runtime_error("KiwiSDR port is out of range");
@@ -1081,18 +1117,36 @@ void receive(const KiwiConfig& config, Sink sink) {
             ? "KiwiSDR IQ sink is empty" : "KiwiSDR audio sink is empty");
     }
 
-    KiwiReceiver receiver(config, std::move(sink));
+    KiwiReceiver receiver(config, std::move(sink), std::move(clock));
     receiver.run();
 }
 
 } // namespace
 
+std::optional<int64_t> kiwi_gps_utc_ns(uint8_t age, uint32_t gps_sec, uint32_t gps_nsec, size_t samples,
+                                       double rate, int64_t arrival_utc_ns) {
+    constexpr int64_t second = 1'000'000'000, week = 604'800 * second;
+    constexpr int64_t gps_epoch = 315'964'800 * second; // 1980-01-06T00:00:00Z
+    constexpr int64_t leap = 18 * second;               // GPS - UTC since 2017-01-01
+    if ((gps_sec == 0 && gps_nsec == 0) || age >= 252 || gps_sec >= 604'800 || gps_nsec >= second ||
+        !std::isfinite(rate) || rate <= 0 || arrival_utc_ns <= gps_epoch)
+        return std::nullopt;
+    const int64_t arrival_gps = arrival_utc_ns - gps_epoch + leap;
+    int64_t gps = arrival_gps - arrival_gps % week + int64_t(gps_sec) * second + gps_nsec;
+    if (gps - arrival_gps > week / 2) gps -= week;
+    else if (arrival_gps - gps > week / 2) gps += week;
+    const int64_t first = gps + gps_epoch - leap;
+    const int64_t end = first + std::llround(double(samples) * 1e9 / rate);
+    if (end - arrival_utc_ns > 5 * second || arrival_utc_ns - end > 5 * second) return std::nullopt;
+    return first;
+}
+
 void receive_kiwi(const KiwiConfig& config, AudioSink sink) {
     receive(config, std::move(sink));
 }
 
-void receive_kiwi_iq(const KiwiConfig& config, IqSink sink) {
-    receive(config, std::move(sink));
+void receive_kiwi_iq(const KiwiConfig& config, IqSink sink, KiwiClock clock) {
+    receive(config, std::move(sink), std::move(clock));
 }
 
 } // namespace zdx

@@ -215,13 +215,19 @@ private:
             return;
         }
         UsbDemod demod([this](auto seq, auto tick, auto pcm) { return push(seq, sample_rate, tick, pcm); });
-        auto iq_sink = [this, &demod](auto seq, auto rate, auto iq) {
+        // A KiwiSDR's trusted GPS time of a packet replaces the arrival estimate.
+        std::optional<std::pair<uint32_t, int64_t>> gps;
+        auto iq_sink = [this, &demod, &gps](auto seq, auto rate, auto iq) {
             if (stopping()) return false;
             if (hooks_.iq && !hooks_.iq(seq, rate, iq)) return false;
-            return demod.push(seq, rate, observe(seq, rate) ? arrival_tick(iq.size(), rate) : 0, iq);
+            const auto tick = [&] {
+                if (gps && gps->first == seq) return duration_cast<SampleTicks>(nanoseconds(gps->second)).count();
+                return arrival_tick(iq.size(), rate);
+            };
+            return demod.push(seq, rate, observe(seq, rate) ? tick() : 0, iq);
         };
         if (receiver.source == Source::KiwiIQ || receiver.source == Source::Kiwi) {
-            receive_kiwi_iq(kiwi_config(), iq_sink);
+            receive_kiwi_iq(kiwi_config(), iq_sink, [&gps](uint32_t seq, int64_t utc_ns) { gps.emplace(seq, utc_ns); });
         } else if (receiver.source == Source::Spy) {
             receive_spy(host, port(5555), dial, iq_sink, 12000, false, hooks_.window);
         } else {
