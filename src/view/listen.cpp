@@ -219,9 +219,10 @@ void Screen::listen() {
     const int step=v.steps[preset.step];
     const std::string increment=step?to_string(step)+" Hz":listed_band(band)?"Channel":to_string(band.step)+" Hz";
     box(0,0,320,30,p.panel);
-    // SAM while receiving: green when locked to the carrier, red when not.
+    // SAM while receiving: green when locked to the carrier, grey when not
+    // (no lock is a normal state, not an error).
     const bool sam=tune.demod==Demod::SAM && v.receiving();
-    box(6,4,47,22,sam?(v.carrier?p.good:p.mark):p.accent,4);
+    box(6,4,47,22,sam?(v.carrier?p.good:p.dim):p.accent,4);
     text(14,7,39,label(tune.demod),p.bg,12);
     text(60,3,141,khz(tune.dial),p.text,20);
     text(182,9,31,"kHz",p.dim,10);
