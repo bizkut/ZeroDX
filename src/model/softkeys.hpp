@@ -100,7 +100,7 @@ inline SoftKeys softkeys(const Model& m) {
     case Page::About: return {{{"Theme",'t'},{},{},{},back}};
     case Page::Help: return {{log,{"Info",'i'},hunt,setup,back}};
     case Page::Detail: case Page::Map: return {{log,{"Info",'i'},hunt,audio,back}};
-    case Page::Journal: return {{{"Find",'/'},{"Band",'b'},{"Mode",'m'},{"RX",'v'},{"Clear",'a'}}};
+    case Page::Journal: return {{{"Find",'/'},{"Band",'b'},{"Mode",'m'},{"RX",'v'},{"All",'a'}}};
     case Page::Sites: return {{prev,next,log,hunt,back}};
     case Page::Report: return {{prev,next,map,{"Info",'i'},back}};
     case Page::Atlas: return {{log,{"Info",'i'},hunt,{"Theme",'t'},back}};
