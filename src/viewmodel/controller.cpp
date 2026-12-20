@@ -246,7 +246,11 @@ void Controller::switch_mode(Mode mode) {
             return;
         }
         // E.g. a restricted SpyServer whose window excludes the new mode's dials.
-        notify(current->receiver.name + " can't tune " + label(mode) + ". Finding another receiver");
+        // After start(): opening the waterfall clears messages.
+        const auto refused = current->receiver.name + " can't tune " + label(mode) + ". Finding another receiver";
+        start();
+        notify(refused);
+        return;
     }
     start();
 }
