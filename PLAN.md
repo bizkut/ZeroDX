@@ -398,7 +398,7 @@ For any new band, keep AUTO and DX Hunter opt-in until preset validation, full-w
 
 #### Live Multi (20 m, 40 m, 30 m)
 
-Stop single-channel reception or Hunter with **K**, then press **U** on Home. **4 Source** cycles Automatic and eligible receivers. **5 Modes** opens the channel switches (4–7 toggle, 8 Done). **6 Update** refreshes availability. **7 Start** opens one IQ stream centered at 14.086 MHz. All four channels start enabled. Automatic can try up to three receivers on connection failure. A pinned source never silently switches. Multi has its own selection and does not change single-mode AUTO presets.
+Stop single-channel reception or Hunter with **K**, then press **U** on Home. **4 Source** cycles Automatic and eligible receivers. **6 Band** cycles the split band 20 m → 40 m → 30 m (setup page only; the band cannot change while running). **5 Modes** opens the seven channel switches: FT8, JS8 Normal, FT4, WSPR, JS8 Slow, JS8 Fast and JS8 Turbo. Use **4/5** to select a row, **6 Toggle** to switch it and **8 Done** to close; at least one channel must stay enabled, and only one JS8 channel (Normal, Slow, Fast or Turbo) can be on at a time. **7 Start** opens one IQ stream centered at 14.086 MHz (20 m), 7.060 MHz (40 m) or 10.136 MHz (30 m). The four original channels start enabled; the three JS8 speed channels start off. Automatic can try up to three receivers on connection failure. A pinned source never silently switches. Multi has its own selection and does not change single-mode AUTO presets.
 
 | Band | Center | Channels (USB dial, slot) |
 | --- | ---: | --- |
