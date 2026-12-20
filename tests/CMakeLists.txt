@@ -139,7 +139,7 @@ if(USE_DESKTOP)
     target_link_libraries(test-listen-refusal-ui PRIVATE zdx-ui)
     add_test(NAME listen-refusal-ui COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/listen_refusal.py"
         $<TARGET_FILE:test-listen-refusal-ui>)
-    set_tests_properties(listen-refusal-ui PROPERTIES TIMEOUT 90 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+    set_tests_properties(listen-refusal-ui PROPERTIES TIMEOUT 200 ENVIRONMENT "SDL_VIDEODRIVER=dummy")
     add_executable(test-multi-fallback-ui multi_fallback_ui.cpp)
     target_link_libraries(test-multi-fallback-ui PRIVATE zdx-ui)
     add_test(NAME multi-fallback-ui COMMAND test-multi-fallback-ui "${CMAKE_CURRENT_BINARY_DIR}/multi-fallback-ui")

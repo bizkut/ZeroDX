@@ -101,3 +101,16 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as refusing, socket.s
     # Automatic: refusing once, then good twice (the second start skips the
     # refusing receiver). Chosen: refusing once more, good untouched.
     assert counts['refuse'][0] == 2 and counts['good'][0] == 2, counts
+
+    # Digital search in a new session whose other receiver is unreachable: the
+    # refusing receiver is connected once only, across two starts.
+    digital = root / 'digital'
+    digital.mkdir()
+    with socket.socket() as closed:
+        closed.bind(('127.0.0.1', 0))
+        receivers[1]['port'] = closed.getsockname()[1]
+    (digital / 'receivers.json').write_text(json.dumps(receivers))
+    counts['refuse'][0] = 0
+    result = subprocess.run([app, str(digital), 'digital'], env={**os.environ, 'ZERODX_KIWI_PASSWORD': ''}, timeout=120)
+    assert result.returncode == 0, result.returncode
+    assert counts['refuse'][0] == 1, counts
