@@ -84,6 +84,19 @@ void identification() {
         require(std::abs(aw.tone_hz - 1022) <= 4 && aw.ident == "AW" && aw.repeats >= 5,
                 "weak slow beacon not read: [" + aw.text + "] -> " + aw.ident);
     }
+    // A steady, unkeyed 1022 Hz tone fading slowly in noise (a carrier with
+    // continuous modulation) has no keying: no ID.
+    {
+        std::vector<int16_t> steady(size_t(60 * sample_rate));
+        std::mt19937 rng(21);
+        std::normal_distribution<double> noise(0, 700);
+        for (size_t i = 0; i < steady.size(); ++i) {
+            const double t = double(i) / sample_rate, fade = 0.6 + 0.4 * std::sin(2 * std::numbers::pi * 0.15 * t);
+            steady[i] = int16_t(std::clamp(noise(rng) + 400 * fade * std::sin(2 * std::numbers::pi * 1022 * t), -32768.0, 32767.0));
+        }
+        const auto s = identify_beacon(steady);
+        require(s.tone_hz && s.ident.empty(), "steady fading tone produced an ID: [" + s.text + "] -> " + s.ident);
+    }
     auto a = identify_beacon(beacon("XYZ", 1020, 3, 15));
     require(std::abs(a.tone_hz - 1020) <= 4 && a.ident == "XYZ" && a.repeats >= 2,
             "1020 Hz ID not identified: [" + a.text + "] -> " + a.ident);

@@ -7,7 +7,9 @@
 #include <cctype>
 #include <fstream>
 #include <map>
+#include <initializer_list>
 #include <numbers>
+#include <optional>
 #include <sstream>
 #include <tuple>
 
@@ -56,11 +58,16 @@ std::pair<int, float> strongest(std::span<const int16_t> pcm, int low, int high)
 // blip, so on a weak beacon (AW 382 kHz, 1022 Hz tone about 15 dB above the
 // noise, 140 ms dots, 120 ms element gaps) it split every element into its own
 // letter. Returns "" when the marks have only one length (EE, TT): those are
-// left to the CW decoder.
-std::string read_keying(std::span<const int16_t> pcm, int tone_hz) {
+// left to the CW decoder. Returns nothing when the tone is not keyed at all:
+// fewer than 4 marks under 1.5 s, or marks of irregular length (under 65%
+// within 35% of a dot or dash length; a weak keyed AW in noise measured
+// 0.79-0.88, a steady fading tone 0.50), as when a steady tone fades in and out
+// and flutters at the threshold. The CW decoder read such fades as E/T groups
+// and repeated a false "TE".
+std::optional<std::string> read_keying(std::span<const int16_t> pcm, int tone_hz) {
     constexpr int block = sample_rate / 50;
     const size_t blocks = pcm.size() / block;
-    if (blocks < 50) return {};
+    if (blocks < 50) return std::string();
     std::vector<double> power(blocks);
     const double w = 2 * std::numbers::pi * tone_hz / sample_rate;
     for (size_t b = 0; b < blocks; ++b) {
@@ -78,7 +85,7 @@ std::string read_keying(std::span<const int16_t> pcm, int tone_hz) {
     auto sorted = level;
     std::ranges::sort(sorted);
     const double noise = sorted[blocks / 5], top = sorted[blocks * 95 / 100];
-    if (top - noise < 6) return {};
+    if (top - noise < 6) return std::string();
     const double on = noise + 0.55 * (top - noise), off = noise + 0.4 * (top - noise);
     struct Run { bool mark; int length; };
     std::vector<Run> runs;
@@ -107,19 +114,33 @@ std::string read_keying(std::span<const int16_t> pcm, int tone_hz) {
     std::vector<double> marks;
     for (size_t i = 1; i + 1 < runs.size(); ++i)
         if (runs[i].mark && runs[i].length < steady) marks.push_back(std::log(runs[i].length));
-    if (marks.size() < 4) return {};
+    if (marks.size() < 4) return std::nullopt;
+    // Keyed marks have one or two lengths; count those near one of them.
+    const auto regular = [&marks](std::initializer_list<double> lengths) {
+        const double near = std::log(1.35);
+        const auto close = std::ranges::count_if(marks, [&](double m) {
+            return std::ranges::any_of(lengths, [&](double l) { return std::abs(m - l) <= near; });
+        });
+        return double(close) >= 0.65 * double(marks.size());
+    };
     // Two clusters of log lengths.
     double a = *std::ranges::min_element(marks), b = *std::ranges::max_element(marks);
-    if (b - a < std::log(2.0)) return {};
+    if (b - a < std::log(2.0)) {
+        auto sorted_marks = marks;
+        std::ranges::nth_element(sorted_marks, sorted_marks.begin() + long(sorted_marks.size() / 2));
+        if (!regular({sorted_marks[sorted_marks.size() / 2]})) return std::nullopt;
+        return std::string();
+    }
     for (int iteration = 0; iteration < 10; ++iteration) {
         double sa = 0, sb = 0;
         int na = 0, nb = 0;
         for (double m : marks) (std::abs(m - a) <= std::abs(m - b) ? (sa += m, ++na) : (sb += m, ++nb));
-        if (!na || !nb) return {};
+        if (!na || !nb) return std::string();
         a = sa / na;
         b = sb / nb;
     }
-    if (b - a < std::log(2.0)) return {};
+    if (b - a < std::log(2.0)) return std::string();
+    if (!regular({a, b})) return std::nullopt;
     const double dot = std::exp(a), split = std::exp((a + b) / 2);
     std::string text, symbol;
     const auto letter = [&] {
@@ -180,8 +201,11 @@ BeaconId identify_beacon(std::span<const int16_t> pcm) {
     if (tone.second < minimum_db) return out;
     out.tone_hz = tone.first;
     out.tone_db = tone.second;
-    // The slow keying reader first; the CW decoder when it reads no ID.
-    out.text = read_keying(pcm, out.tone_hz);
+    // The slow keying reader first; the CW decoder when it reads no ID, unless
+    // the tone is not keyed at all.
+    const auto keyed = read_keying(pcm, out.tone_hz);
+    if (!keyed) return out;
+    out.text = *keyed;
     std::tie(out.ident, out.repeats) = repeated_ident(out.text);
     if (out.ident.empty()) {
         CwDecoder decoder(out.tone_hz);
