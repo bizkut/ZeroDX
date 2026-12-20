@@ -17,8 +17,10 @@ The station text is "<name> [<ITU country>], <language>", e.g.
 "Radio Nikkei 1 [J], Japanese": the country helps judge whether a match is
 plausible at the receiver (EiBi covers medium wave only in part, so a distant
 listing can share a local station's channel). It is at most 34 characters,
-shortening the name first, so "Likely: " and the whole text fit the Listen
-line on the Cardputer (which clips, measured at about 43 characters).
+so "Likely: " and the whole text fit the Listen line on the Cardputer (which
+clips, measured at about 43 characters): the language is left out when it does
+not fit whole, and only a name that cannot fit with its country is shortened.
+Names are never shortened into each other (Channel Marker G and W stay apart).
 
 Days are YYYY-MM-DD. Rows marked inactive (persistence 8) or only for the other
 season are dropped, as are entries whose days are not a weekday pattern (for
@@ -151,8 +153,10 @@ def main():
         name = ascii(r[4], 23)
         country = ascii(r[3], 3)
         language = names.get(r[5].strip(), '')
-        suffix = (f' [{country}]' if country else '') + (f', {language}' if language else '')
-        station = (name[:max(8, LIMIT - len(suffix))].rstrip(' ,.-') + suffix)[:LIMIT] if name else ''
+        tag = f' [{country}]' if country else ''
+        station = (name[:LIMIT - len(tag)].rstrip(' ,.-') + tag) if name else ''
+        if station and language and len(station) + 2 + len(language) <= LIMIT:
+            station += ', ' + language
         if station:
             rows.add((hz, mask, begin, stop, start_day.isoformat(), stop_day.isoformat(), station))
     lines = [f'# EiBi {season.upper()} {first} {end} {updated} {BASE}sked-{season}.csv\n']
