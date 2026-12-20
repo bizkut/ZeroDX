@@ -261,9 +261,11 @@ Schedule::Schedule(const std::filesystem::path& root, const std::filesystem::pat
     // a newer season in the configuration folder replaces the bundled one.
     // Header "# EiBi <season> <from> <until> <updated> <url>", rows
     // "<Hz> <weekday mask> <start min> <end min> <from> <until> <station>".
-    std::filesystem::path eibi = root.empty() ? std::filesystem::path() : root / "eibi.tsv";
-    if (std::error_code ec; eibi.empty() || !std::filesystem::is_regular_file(eibi, ec)) eibi = bundled;
-    if (!eibi.empty()) {
+    // A malformed override is reported and the bundled file is used instead.
+    std::filesystem::path override_file = root.empty() ? std::filesystem::path() : root / "eibi.tsv";
+    if (std::error_code ec; override_file.empty() || !std::filesystem::is_regular_file(override_file, ec)) override_file.clear();
+    for (const auto& eibi : {override_file, bundled}) {
+        if (eibi.empty()) continue;
         const auto first = rows.size();
         std::size_t line_number = 0;
         try {
@@ -294,9 +296,11 @@ Schedule::Schedule(const std::filesystem::path& root, const std::filesystem::pat
             if (line_number < 2) throw std::invalid_argument("no rows");
             info.entries = static_cast<int>(rows.size() - first);
             catalogs.push_back(std::move(info));
+            break;
         } catch (const std::invalid_argument& error) {
             rows.resize(first);
-            warning = "Ignoring " + eibi.filename().string() + " line " + std::to_string(line_number) + ": " + error.what();
+            if (!warning.empty()) warning += "; ";
+            warning += "Ignoring " + eibi.filename().string() + " line " + std::to_string(line_number) + ": " + error.what();
         }
     }
 

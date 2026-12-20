@@ -203,13 +203,16 @@ void eibi(const std::filesystem::path& root) {
         const Schedule schedule(root, bundled);
         require(has(schedule, 9595000, utc(2026, 12, 21, 9, 30), "Bundled Radio [TWN], Mandarin"), "bundled eibi.tsv not used");
     }
-    // A malformed row drops the whole EiBi catalog, never the built-ins.
+    // A malformed override is dropped whole; the bundled file is used instead
+    // and the built-ins stay.
     write_eibi(local, "3925000\t31\t470\t840\t2026-10-25\t2027-03-29\tGood [J], Japanese\n"
                       "3925000\t31\t470\t470\t2026-10-25\t2027-03-29\tBad [J], Japanese\n");
     {
         const Schedule schedule(root, bundled);
         require(schedule.warning == "Ignoring eibi.tsv line 3: bad row", "malformed eibi.tsv warning");
         require(!has(schedule, 3925000, utc(2026, 12, 21, 8), "Good [J], Japanese"), "partial EiBi catalog kept");
+        require(has(schedule, 9595000, utc(2026, 12, 21, 9, 30), "Bundled Radio [TWN], Mandarin"),
+                "malformed override did not fall back to the bundled file");
         require(has(schedule, 20000000, utc(2024, 3, 1), "WWV"), "malformed eibi.tsv removed built-ins");
     }
     std::filesystem::remove(local);
