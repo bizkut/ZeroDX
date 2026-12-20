@@ -106,6 +106,7 @@ std::string CwDecoder::finish() {
     }
     acquire_speed(true, text);
     emit_character(text);
+    end_word(text);
     reset();
     return text;
 }
@@ -242,25 +243,39 @@ void CwDecoder::decode_run(Run run, std::string& text) {
 }
 
 void CwDecoder::extend_gap(int ticks, std::string& text) {
-    if (ticks >= 2 * state_.unit && state_.symbol != 1) {
+    auto& s = state_;
+    if (ticks >= 2 * s.unit && s.symbol != 1) {
         emit_character(text);
     }
-    if (ticks >= 5 * state_.unit && state_.wrote_character) {
-        state_.word_gap = true;
+    if (ticks >= 5 * s.unit && !s.word_gap && (!s.held.empty() || s.word_open)) {
+        end_word(text);
+        s.word_gap = true;
     }
 }
 
 void CwDecoder::emit_character(std::string& text) {
     auto& s = state_;
     if (const char ch = morse_table[s.symbol]) {
-        if (s.word_gap) {
-            text += ' ';
-            s.word_gap = false;
+        s.word_gap = false;
+        if (s.word_open) {
+            text += ch;
+        } else {
+            s.held += ch;
+            if (ch != 'E' && ch != 'T') {
+                if (s.wrote_character) text += ' ';
+                text += s.held;
+                s.held.clear();
+                s.word_open = s.wrote_character = true;
+            }
         }
-        text += ch;
-        s.wrote_character = true;
     }
     s.symbol = 1;
+}
+
+void CwDecoder::end_word(std::string& text) {
+    auto& s = state_;
+    s.held.clear(); // only E and T: not written
+    s.word_open = false;
 }
 
 } // namespace zdx

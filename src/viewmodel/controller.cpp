@@ -173,6 +173,7 @@ void Controller::change(Action action) {
         }
         action = s.recheck(remote.entries, Clock::now());
     }
+    radio.cw_pitch(m.cursor);
     radio.change(s.generation, action == Action::Start ? s.current() : nullptr, s.request.mode);
     m.rows.clear();
     if (action == Action::Start) {
@@ -457,8 +458,13 @@ void Controller::switch_signal() {
     auto pair=*search.current();
     auto request=search.request;
     request.mode=*m.probe.result.mode;
-    if (request.mode==Mode::CW) pair.cw_tone=m.probe.result.tone_hz;
-    else {
+    if (request.mode==Mode::CW) {
+        // The CW decoder follows the cursor: move it to the measured pitch.
+        m.cursor=std::clamp(m.probe.result.tone_hz,200,3800);
+        pair.cw_tone=m.cursor;
+        audio();
+        if (search.request.mode==Mode::CW) { open(Page::Radio); return; }
+    } else {
         // Data modes decode at the measured tone and polarity; the dial stays.
         pair.data_tone=m.probe.result.tone_hz;
         pair.data_reverse=m.probe.result.reverse;
@@ -585,6 +591,7 @@ void Controller::audio() {
         const auto& m=model;
         const auto& tuning=m.listen.preset.tuning;
         int low=m.narrow ? m.cursor-180 : 100, high=m.narrow ? m.cursor+180 : 3100;
+        radio.cw_pitch(m.cursor); // CW decodes at the cursor
         if (m.page==Page::Listen) { low=tuning.low(); high=tuning.high(); }
         // On the device +/- set the system level; ZeroDX's own gain stays full.
         radio.audio(m.muted,system_volume.level() ? 100 : m.volume,low,high);

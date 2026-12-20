@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "core/discovery.hpp"
 #include <span>
 
@@ -16,6 +17,9 @@ struct SessionHooks {
     std::function<bool(int64_t tick, std::span<const int16_t> pcm, bool first)> data;
     // SpyServer without control: the IQ center range it allows right now.
     std::function<void(uint32_t min_center, uint32_t max_center)> window;
+    // CW: the decoder's audio pitch in Hz, followed live (the waterfall
+    // cursor). Null keeps the candidate's cw_tone.
+    const std::atomic<int>* cw_tone = nullptr;
 };
 // Synchronous; caller runs on a worker. Release all resources before returning.
 // Returns normally on stop, sink false or replay EOF. Throws on connection/IO error.

@@ -62,6 +62,7 @@ public:
     void audio(bool mute, int volume, int low, int high);
     // NFM squelch for the running and later listening sessions.
     void squelch(bool on);
+    void cw_pitch(int hz); // CW decoder pitch, followed live by the running session
     void seek(int seconds); // zero returns to the live edge
     std::string save(const std::filesystem::path& directory, const Candidate&, Reception);
     std::string saved();

@@ -448,6 +448,7 @@ void Screen::controls() {
         const char* action=!result.mode ? "Try another cursor or collect more audio" :
             m.dx.hunter.active() ? "DX Hunter is pinned. K to stop." :
             !m.can_switch_signal() ? "Already using this decoder" :
+            *result.mode==Mode::CW && m.search.request.mode==Mode::CW ? "Switch moves the cursor and CW decoder to this pitch" :
             m.search.current()->receiver.source==Source::Replay ? "Switch restarts this WAV from the beginning" :
             "Switch reconnects this receiver at the same dial";
         text(9,132,304,action,p.dim,10);

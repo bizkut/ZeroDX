@@ -98,6 +98,7 @@ private:
     std::exception_ptr decode_error_;
     std::optional<uint32_t> next_;
     double rate_ = 0;
+    int cw_pitch_ = candidate_.cw_tone;
     CwDecoder cw_{candidate_.cw_tone};
     int64_t cw_end_ = 0;
     Slots slots_;
@@ -124,7 +125,7 @@ private:
     void emit_cw(int64_t tick, std::string text) {
         if (!text.empty() && hooks_.decoded && !stopping()) {
             Messages messages;
-            messages.push_back({std::move(text), float(candidate_.cw_tone), 0});
+            messages.push_back({std::move(text), float(cw_pitch_), 0});
             hooks_.decoded(tick, messages);
         }
     }
@@ -137,6 +138,15 @@ private:
             return;
         }
         if (mode_ == Mode::CW && hooks_.decoded && !stopping()) {
+            // A new pitch starts a new decoder: the old one's partial letter
+            // and learned speed belong to another signal.
+            if (hooks_.cw_tone) {
+                const int pitch = hooks_.cw_tone->load(std::memory_order_relaxed);
+                if (pitch != cw_pitch_ && pitch > 0 && pitch < sample_rate / 2) {
+                    cw_pitch_ = pitch;
+                    cw_ = CwDecoder(pitch);
+                }
+            }
             cw_end_ = tick + static_cast<int64_t>(pcm.size());
             emit_cw(tick, cw_.push(pcm));
         }

@@ -30,6 +30,7 @@ struct Radio::Impl {
     std::unique_ptr<Sound> sound;
     std::future<std::string> writer;
     std::atomic<bool> squelch{true};
+    std::atomic<int> cw_tone{700};
     std::jthread worker{[this](std::stop_token stop) { run(stop); }};
 
     ~Impl() {
@@ -150,6 +151,7 @@ struct Radio::Impl {
                 std::lock_guard guard(mutex);
                 publish({RadioEvent::Status, id, 0, {}, {}, {}, std::string(text)});
             };
+            hooks.cw_tone = &cw_tone;
             hooks.window = [&](uint32_t low, uint32_t high) {
                 RadioEvent event{RadioEvent::Window, id};
                 event.low = low;
@@ -235,6 +237,7 @@ void Radio::audio(bool mute, int volume, int low, int high) {
     });
 }
 void Radio::squelch(bool on) { impl->squelch.store(on, std::memory_order_relaxed); }
+void Radio::cw_pitch(int hz) { impl->cw_tone.store(hz, std::memory_order_relaxed); }
 void Radio::seek(int seconds) {
     std::lock_guard guard(impl->mutex);
     if (seconds) impl->buffer.seek(seconds);

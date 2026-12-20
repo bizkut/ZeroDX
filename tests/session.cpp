@@ -93,6 +93,23 @@ void replay(int pitch) {
         .decoded = [](int64_t, const Messages&) { throw std::runtime_error("CW published after sink stop"); },
     }, {});
     require(blocks == 1, "replay continued after sink stop");
+
+    // The live pitch (the app's cursor) overrides the candidate's and is
+    // followed mid-stream: it moves to the signal in the first block.
+    std::atomic<int> live{1500};
+    candidate.cw_tone = 1500;
+    cw.clear();
+    run_session(candidate, Mode::CW, {
+        .samples = [&](int64_t, std::span<const int16_t>, bool first) { if (first) live = pitch; return true; },
+        .decoded = [&](int64_t, const Messages& messages) {
+            for (const auto& message : messages) {
+                require(message.hz == pitch, "CW message not at the live pitch");
+                cw += message.text;
+            }
+        },
+        .cw_tone = &live,
+    }, {});
+    require(cw == "TEST", "CW decoder did not follow the live pitch");
 }
 
 struct Socket {

@@ -72,7 +72,7 @@ struct Model {
         if (!id.mode || !search.current() || dx.hunter.active()) return false;
         const auto& pair=*search.current();
         if (*id.mode!=search.request.mode) return true;
-        if (*id.mode==Mode::CW) return id.tone_hz!=pair.cw_tone;
+        if (*id.mode==Mode::CW) return id.tone_hz!=cursor; // the CW decoder listens at the cursor
         return id.tone_hz && (id.tone_hz!=pair.data_tone || id.reverse!=pair.data_reverse);
     }
     std::vector<Receiver> receivers, files;
