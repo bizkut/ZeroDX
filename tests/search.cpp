@@ -92,6 +92,18 @@ int main() {
     s.begin({},{list[0],list[2]},now);
     check(s.failed(s.generation,refusal,now+1s)==Action::Stop && s.status==Status::Failed,
           "a refusal moved on to the same receiver on another band");
+    // With the budget spent, a refusal goes back to a receiver already tried,
+    // never on to an untried one; with none tried before, the search ends.
+    Receiver c;
+    c.id = "c";
+    s.begin({},{list[0],list[1],{c,14074000}},now);
+    s.next(now+1s);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,refusal,now+170s)==Action::Start && s.current()->receiver.id==a.id,
+          "a refusal after the time budget started an untried receiver");
+    s.begin({},{list[1],{c,14074000}},now);
+    check(s.failed(s.generation,refusal,now+170s)==Action::Stop && s.status==Status::Failed,
+          "a refusal after the time budget started an untried receiver instead of ending");
     // A published limit counts from the first connection: reconnects never extend it.
     auto limited = a;
     limited.session_seconds = 60;

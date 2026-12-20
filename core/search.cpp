@@ -164,11 +164,16 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
         return start(now);
     }
     // Unlocked: like Listen, go on with another receiver rather than end on
-    // one whose owner refuses apps: an untried one first, else one tried
-    // earlier in this search (it may only have been quiet).
+    // one whose owner refuses apps: an untried one while the search's budget
+    // (attempts, time) lasts, else one tried earlier in this search (it may
+    // only have been quiet), as a spent search stays on a receiver. Each
+    // refusal removes a receiver, so this ends.
     if (refused && request.locked.empty() && status != Status::Replay) {
         const auto bad = current()->receiver.id;
-        std::vector<Candidate> rest(trials.begin() + index + 1, trials.end());
+        const auto remaining = milliseconds(1000LL * slot_samples(request.mode) / sample_rate);
+        const bool budget = attempts < 3 && now + remaining <= deadline;
+        std::vector<Candidate> rest;
+        if (budget) rest.assign(trials.begin() + index + 1, trials.end());
         rest.insert(rest.end(), trials.begin(), trials.begin() + index);
         std::erase_if(rest, [&](const Candidate& pair) { return pair.receiver.id == bad; });
         if (!rest.empty()) {
