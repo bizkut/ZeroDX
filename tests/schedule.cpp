@@ -222,6 +222,12 @@ void eibi(const std::filesystem::path& root) {
     const auto info = std::ranges::find(shipped.catalogs, std::string("EiBi"), &zdx::CatalogInfo::name);
     require(shipped.warning.empty() && info != shipped.catalogs.end() && info->entries > 5000, "bundled eibi.tsv");
     require(has(shipped, 3925000, utc(2026, 12, 21, 8), "Radio Nikkei 1 [J], Japanese"), "bundled data lacks Radio Nikkei");
+    // Shortening never merges distinct services, and every hint fits the line.
+    require(has(shipped, 5643000, utc(2026, 12, 21, 8), "San Francisco Radio CWP [USA]") &&
+            has(shipped, 5643000, utc(2026, 12, 21, 8), "San Francisco Radio SP [USA]"), "distinct services merged");
+    std::ifstream rows(ZDX_EIBI_DATA);
+    for (std::string line; std::getline(rows, line);)
+        if (!line.starts_with('#')) require(line.size() - line.rfind('\t') - 1 <= 34, "station text longer than 34");
 }
 } // namespace
 
