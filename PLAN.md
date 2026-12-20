@@ -376,7 +376,25 @@ These are candidates, not release commitments. Enable each mode only after known
 
 ### Recommended additions beyond the current mode and band list
 
-These are receive-only priorities; the numbered phases below define implementation status. Keep broadcast listening separate from digital activity search. Use the receiver's region, usable RF range, antenna and actual stream bandwidth, not the operator's location or the advertised tuner range alone. Keep manual tuning available when a regional channel plan is unknown.
+These are receive-only priorities. Keep broadcast listening separate from digital activity search. Use the receiver's region, usable RF range, antenna and actual stream bandwidth, not the operator's location or the advertised tuner range alone. Keep manual tuning available when a regional channel plan is unknown.
+
+**Status (20 December 2026).** Most additions are built; what is missing is off-air confirmation. Details are in the phase named.
+
+| Addition | Built | Off air |
+| --- | --- | --- |
+| MW/SW broadcast AM | Yes, phase 10 | Carrier scan only (MW, 119 channels on the Cardputer); listening to a station is not recorded |
+| USB/LSB voice, CB | Yes, phase 10 | Not recorded |
+| JS8 Slow, Fast, Turbo | Yes, phases 11 and 9 (Multi) | No JS8 traffic heard yet |
+| 60 m digital | Yes, manual only, phase 11 | No: four empty FT8 slots |
+| 6 m and 2 m weak signal | Yes, manual only, phase 11 | No |
+| 630 m and 2200 m WSPR | Yes, manual only, phase 12 | Not tried |
+| Longwave, NDB identification | Yes, phase 12 | NDB WOD read correctly; 1020 Hz beacons only on generated audio |
+| VHF/UHF channel banks | Yes, phase 13 | FM broadcast with RDS yes; airband, marine and PMR voice no |
+| Satellite passes; FT8 Fox/Hound, MSK144, Q65; analog TV | No | — |
+
+Synchronous AM waits for the phase 10 on-air and Cardputer resource checks of ordinary AM and USB/LSB.
+
+The original priorities and gates:
 
 | Priority | Addition | Why and acceptance gate |
 | --- | --- | --- |
