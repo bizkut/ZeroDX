@@ -112,6 +112,50 @@ void replay(int pitch) {
     require(cw == "TEST", "CW decoder did not follow the live pitch");
 }
 
+// Two stations: TEST at 700 Hz, then CQ at 1200 Hz. Decoding at 700 Hz the
+// pitch moves to 1200 Hz between them: both words decode, each at its pitch.
+void retune_mid_stream() {
+    TempDir temp;
+    constexpr int unit = sample_rate * 6 / (5 * 30);
+    std::vector<int16_t> audio(sample_rate / 4);
+    auto key = [&](std::string_view morse, int pitch) {
+        for (size_t i = 0; i < morse.size(); ++i) {
+            if (morse[i] == ' ') { audio.resize(audio.size() + 3 * unit); continue; }
+            if (i && morse[i - 1] != ' ') audio.resize(audio.size() + unit);
+            for (int j = 0; j < (morse[i] == '-' ? 3 : 1) * unit; ++j)
+                audio.push_back(static_cast<int16_t>(6000 * std::sin(2 * std::numbers::pi * pitch * j / sample_rate)));
+        }
+    };
+    key("- . ... -", 700);
+    audio.resize(audio.size() + 10 * unit);
+    const size_t boundary = audio.size();
+    audio.resize(audio.size() + sample_rate / 2);
+    key("-.-. --.-", 1200);
+    const auto path = temp.path / "two.wav";
+    write_audio(path, {"test", 14060000, "CW", false}, 0, audio);
+    Candidate candidate;
+    candidate.receiver.source = Source::Replay;
+    candidate.receiver.host = path.string();
+    candidate.dial = 14060000;
+    std::atomic<int> live{700};
+    std::string text;
+    std::vector<float> pitches;
+    size_t consumed = 0;
+    run_session(candidate, Mode::CW, {
+        .samples = [&](int64_t, std::span<const int16_t> pcm, bool) {
+            consumed += pcm.size();
+            if (consumed >= boundary) live = 1200;
+            return true;
+        },
+        .decoded = [&](int64_t, const Messages& messages) {
+            for (const auto& message : messages) { text += message.text; pitches.push_back(message.hz); }
+        },
+        .cw_tone = &live,
+    }, {});
+    require(text == "TESTCQ" || text == "TEST CQ", "CW pitch change mid-stream lost a word");
+    require(pitches.front() == 700 && pitches.back() == 1200, "CW messages not tagged with the pitch they were decoded at");
+}
+
 struct Socket {
     int fd;
     ~Socket() { if (fd >= 0) ::close(fd); }
@@ -182,6 +226,7 @@ void cancelled_receiver() {
 } // namespace
 
 int main() {
+    retune_mid_stream();
     try {
         replay(700);
         replay(1250);
