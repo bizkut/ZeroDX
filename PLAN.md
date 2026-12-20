@@ -384,7 +384,7 @@ These are receive-only priorities. Keep broadcast listening separate from digita
 | --- | --- | --- |
 | MW/SW broadcast AM | Yes, phase 10 | Yes: MW and SW stations from Japan and Australia, checked against raw IQ; Cardputer 5% of one core |
 | USB/LSB voice, CB | Yes, phase 10 | LSB and USB yes (40 m and 20 m voice, checked against raw IQ); CB not yet |
-| JS8 Slow, Fast, Turbo | Yes, phases 11 and 9 (Multi) | No JS8 traffic heard yet |
+| JS8 Slow, Fast, Turbo | Yes, phases 11 and 9 (Multi) | Slow yes (3 messages on 40 m, 20 Dec); Fast and Turbo no traffic heard (inconclusive) |
 | 60 m digital | Yes, manual only, phase 11 | FT8 yes: one contact decoded on three US receivers |
 | 6 m and 2 m weak signal | Yes, manual only, phase 11 | No |
 | 630 m and 2200 m WSPR | Yes, manual only, phase 12 | 630 m yes (11 spots on two US receivers); 2200 m yes (PA3GSH twice, matching wspr.live) |
