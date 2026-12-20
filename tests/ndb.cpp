@@ -18,7 +18,7 @@ namespace {
 void require(bool ok, const std::string& why) { if (!ok) throw std::runtime_error(why); }
 
 const std::map<char, std::string> morse{{'A', ".-"}, {'B', "-..."}, {'L', ".-.."}, {'O', "---"},
-                                        {'X', "-..-"}, {'Y', "-.--"}, {'Z', "--.."}, {'3', "...--"}};
+                                        {'X', "-..-"}, {'Y', "-.--"}, {'Z', "--.."}, {'T', "-"}, {'3', "...--"}};
 
 // A keyed identification tone as heard in USB at the carrier: the ID sent
 // `repeats` times at `wpm`, each followed by `dash_s` of steady tone (some
@@ -58,6 +58,12 @@ void identification() {
             "400 Hz ID with long dashes not identified: [" + b.text + "] -> " + b.ident);
     auto c = identify_beacon(beacon("LO3", 1020, 3, 12, 0, 10, 3));
     require(c.ident == "LO3", "alphanumeric ID: [" + c.text + "] -> " + c.ident);
+    // IDs of only E and T exist (TT, TE, ET, EE in the list) and must stay readable.
+    auto tt = identify_beacon(beacon("TT", 400, 3, 12));
+    require(tt.ident == "TT" && tt.repeats == 3, "E/T-only ID: [" + tt.text + "] -> " + tt.ident);
+    // Back to back with no word gap, TTTTTT is TT x3, not T x6.
+    auto tt_tight = identify_beacon(beacon("TT", 400, 3, 1.8, 0, 12, 5));
+    require(tt_tight.ident == "TT", "back-to-back E/T-only ID: [" + tt_tight.text + "] -> " + tt_tight.ident);
     // At 7 wpm XYZ lasts 7.2 s; every 7.8 s leaves no word gap between IDs.
     auto tight = identify_beacon(beacon("XYZ", 1020, 3, 7.8, 0, 7, 4));
     require(tight.ident == "XYZ" && tight.repeats == 3, "back-to-back IDs: [" + tight.text + "] -> " + tight.ident);

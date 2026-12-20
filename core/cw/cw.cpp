@@ -69,7 +69,7 @@ constexpr float square(float x) { return x * x; }
 
 } // namespace
 
-CwDecoder::CwDecoder(int tone_hz) {
+CwDecoder::CwDecoder(int tone_hz, bool hide_e_t) : hide_e_t_(hide_e_t) {
     if (tone_hz <= 0 || tone_hz >= sample_rate / 2) {
         throw std::invalid_argument("CW pitch must be between 0 and 6000 Hz (exclusive)");
     }
@@ -261,7 +261,7 @@ void CwDecoder::emit_character(std::string& text) {
             text += ch;
         } else {
             s.held += ch;
-            if (ch != 'E' && ch != 'T') {
+            if (!hide_e_t_ || (ch != 'E' && ch != 'T')) {
                 if (s.wrote_character) text += ' ';
                 text += s.held;
                 s.held.clear();

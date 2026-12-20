@@ -55,9 +55,10 @@ bool matches(std::string_view context, std::string_view actual, std::string_view
     return false;
 }
 
-bool fixture(std::string_view script, std::string_view expected, int wpm, int pitch, int noise) {
+bool fixture(std::string_view script, std::string_view expected, int wpm, int pitch, int noise,
+             bool hide_e_t = false) {
     auto pcm = synthesize(script, wpm, pitch, noise);
-    zdx::CwDecoder decoder(pitch);
+    zdx::CwDecoder decoder(pitch, hide_e_t);
     std::string text = decoder.push(pcm);
     if (!matches("whole PCM before EOF", text, expected.substr(0, expected.size() - 1))) {
         return false;
@@ -85,8 +86,10 @@ int main() {
                  "CQ CQ DE N0CALL 73?", 12, 700, 3400) ||
         !fixture("- . ... -/.---- ..--- ...-- ....- ...../-..-./-.... --... ---.. ----. ----- .-.-.-",
                  "TEST 12345 / 67890.", 36, 930, 2500) ||
-        // Words of only E and T are dropped; TEST keeps its leading T and E.
-        !fixture(". - ./. ./-/- . ... -/-.-. --.-", "TEST CQ", 20, 700, 1000)) {
+        // Live listening drops words of only E and T; TEST keeps its leading T and E.
+        !fixture(". - ./. ./-/- . ... -/-.-. --.-", "TEST CQ", 20, 700, 1000, true) ||
+        // By default (beacon IDs, V ID) they are kept: TT, ET.
+        !fixture("- -/. -/-.-. --.-", "TT ET CQ", 20, 700, 1000)) {
         return 1;
     }
 

@@ -64,10 +64,12 @@ BeaconId identify_beacon(std::span<const int16_t> pcm) {
     for (std::string word; words >> word;) {
         if (!std::ranges::all_of(word, [](unsigned char c) { return std::isalnum(c); })) continue;
         // IDs keyed back to back leave no word gap: "XYZXYZXYZ" is XYZ x3.
-        // Use the shortest period that tiles the whole group.
+        // Use the shortest period that tiles the whole group, but never a
+        // lone E or T (not IDs): "TT" is the beacon TT, "TTTT" is TT x2.
         size_t period = word.size();
         for (size_t p = 1; p <= 4 && p < word.size(); ++p)
-            if (word.size() % p == 0 && word == word.substr(p) + word.substr(0, p)) { period = p; break; }
+            if (word.size() % p == 0 && word == word.substr(p) + word.substr(0, p) &&
+                !(p == 1 && (word[0] == 'E' || word[0] == 'T'))) { period = p; break; }
         const auto id = word.substr(0, period);
         if (id.size() > 4 || id == "E" || id == "T") continue;
         groups[id] += int(word.size() / period);

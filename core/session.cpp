@@ -99,7 +99,7 @@ private:
     std::optional<uint32_t> next_;
     double rate_ = 0;
     int cw_pitch_ = candidate_.cw_tone;
-    CwDecoder cw_{candidate_.cw_tone};
+    CwDecoder cw_{candidate_.cw_tone, true}; // live listening hides E/T-only words
     int64_t cw_end_ = 0;
     Slots slots_;
 
@@ -144,7 +144,7 @@ private:
                 const int pitch = hooks_.cw_tone->load(std::memory_order_relaxed);
                 if (pitch != cw_pitch_ && pitch > 0 && pitch < sample_rate / 2) {
                     cw_pitch_ = pitch;
-                    cw_ = CwDecoder(pitch);
+                    cw_ = CwDecoder(pitch, true);
                 }
             }
             cw_end_ = tick + static_cast<int64_t>(pcm.size());
