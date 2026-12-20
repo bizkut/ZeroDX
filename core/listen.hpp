@@ -12,13 +12,15 @@
 
 namespace zdx {
 // Values are stored in memories and recordings: append only.
-enum class Demod { AM, USB, LSB, NFM, WFM };
-inline constexpr Demod demods[]{Demod::AM,Demod::USB,Demod::LSB,Demod::NFM,Demod::WFM};
+// SAM: synchronous AM, both sidebands, detected against a carrier PLL.
+enum class Demod { AM, USB, LSB, NFM, WFM, SAM };
+// Cycling order.
+inline constexpr Demod demods[]{Demod::AM,Demod::USB,Demod::LSB,Demod::SAM,Demod::NFM,Demod::WFM};
 inline constexpr const char* label(Demod d) {
-    return d==Demod::AM?"AM":d==Demod::USB?"USB":d==Demod::LSB?"LSB":d==Demod::NFM?"NFM":"WFM";
+    return d==Demod::AM?"AM":d==Demod::USB?"USB":d==Demod::LSB?"LSB":d==Demod::NFM?"NFM":d==Demod::SAM?"SAM":"WFM";
 }
 // The contiguous RF range (Hz) holding dial where the demodulator is offered,
-// if any: AM/USB/LSB on HF (0.1-30 MHz) and AM on the civil airband
+// if any: AM/USB/LSB/SAM on HF (0.1-30 MHz) and AM on the civil airband
 // (118-137 MHz); NFM 25-1000 MHz outside the airband (CB, 10 m, VHF/UHF land
 // mobile, marine, amateur); WFM 64-108 MHz broadcasting (OIRT, Japan and
 // CCIR bands).
@@ -28,12 +30,12 @@ std::vector<Demod> demods_at(int dial);
 struct Tuning {
     Demod demod=Demod::AM;
     int dial=6070000; // original RF in Hz
-    // AM/USB/LSB: audio high cut in Hz (AM passes both sides).
+    // AM/SAM/USB/LSB: audio high cut in Hz (AM and SAM pass both sides).
     // NFM/WFM: RF channel bandwidth in Hz, centered on the dial.
     int cut=4000;
     bool fm() const { return demod==Demod::NFM || demod==Demod::WFM; }
     // Audio passband: NFM starts at 300 Hz to drop CTCSS tones (67-254 Hz).
-    int low() const { return demod==Demod::AM||demod==Demod::WFM?50:demod==Demod::NFM?300:200; }
+    int low() const { return demod==Demod::AM||demod==Demod::SAM||demod==Demod::WFM?50:demod==Demod::NFM?300:200; }
     // Playback and the scope stop at 4 kHz.
     int high() const { return demod==Demod::NFM?3000:demod==Demod::WFM?4000:cut; }
     std::span<const int> cuts() const;
@@ -66,7 +68,7 @@ using ListenStatus = std::function<void(std::string_view)>;
 // at least 48 kS/s IQ. Ticks: 12 kHz for Flat12, 48 kHz for Flat48.
 enum class DataTap { None, Flat12, Flat48 };
 struct ListenOptions {
-    ListenStatus status;                      // "SQ:1"/"SQ:0" and "PI:ABCD PS:NAME"
+    ListenStatus status;                      // "SQ:1"/"SQ:0", "PI:ABCD PS:NAME", SAM "LK:1"/"LK:0" (carrier lock)
     int itu_region = 0;                       // WFM de-emphasis: 75 us in Region 2, else 50 us
     const std::atomic<bool>* squelch = nullptr; // NFM squelch gates audio while true (always when null)
     int shift_hz = 0;                         // FM only: the dial lies this far below the IQ center

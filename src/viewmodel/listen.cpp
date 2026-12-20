@@ -18,7 +18,7 @@ std::optional<ListenView::Preset> recall_preset(const std::string& value) {
     int mode;
     if (!(input>>p.band>>p.step>>mode>>p.tuning.dial>>p.tuning.cut) || p.band<0 ||
         p.band>=int(listen_bands().size()) || p.step<0 || p.step>=int(ListenView::steps.size()) ||
-        mode<0 || mode>int(Demod::WFM)) return {};
+        mode<0 || mode>int(Demod::SAM)) return {};
     p.tuning.demod=Demod(mode);
     if (!p.tuning.valid()) return {};
     return p;
@@ -487,6 +487,7 @@ void Controller::listen_event(const RadioEvent& event) {
     case RadioEvent::Gap: notify("Gap: audio history reset"); break;
     case RadioEvent::Status:
         if (event.status.starts_with("SQ:")) v.carrier=event.status=="SQ:1";
+        else if (event.status.starts_with("LK:")) v.carrier=event.status=="LK:1";
         else if (event.status.starts_with("PI:")) {
             v.rds=event.status;
             // A complete programme service name ends this station's wait.

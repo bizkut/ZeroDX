@@ -292,6 +292,102 @@ void test_fading_and_agc() {
     }
 }
 
+// Deterministic complex noise, roughly Gaussian (sum of four uniforms).
+std::vector<IQ> noise(size_t n, double amplitude, uint32_t seed = 7) {
+    std::vector<IQ> out(n);
+    auto uniform = [&] { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / double(1u << 24) - 0.5; };
+    for (auto& z : out) {
+        double re = 0, im = 0;
+        for (int k = 0; k < 4; ++k) { re += uniform(); im += uniform(); }
+        z = IQ(static_cast<float>(amplitude * re), static_cast<float>(amplitude * im));
+    }
+    return out;
+}
+
+void test_agc_pauses_and_dynamics() {
+    constexpr double rate = 12000;
+    // SSB: speech, then a pause of noise 30 dB below it. The hang AGC keeps
+    // the speech gain through the pause instead of lifting the noise to speech
+    // volume, and recovers its gain once the silence outlasts the hang.
+    {
+        auto signal = analytic(rate, 1.0, {{1000, 0.1}});
+        auto quiet = noise(size_t(rate * 5.0), 0.003);
+        signal.insert(signal.end(), quiet.begin(), quiet.end());
+        auto out = run({Demod::USB, 7000000, 2400}, rate, signal);
+        const double speech = rms(out.pcm, 3600, 12000);
+        const double pause = rms(out.pcm, 13800, 21600);
+        const double later = rms(out.pcm, 60000, 69600);
+        check(speech > 2000, "SSB speech too quiet");
+        check(pause < 0.1 * speech, "SSB AGC lifted the pause to speech level");
+        check(later > 5 * pause, "SSB AGC did not recover after a long silence");
+    }
+    // AM: loud and quiet programme on a steady carrier keep their difference
+    // (index 0.8 against 0.2 is 12 dB).
+    {
+        size_t n = size_t(rate * 2.0);
+        std::vector<IQ> signal(n);
+        for (size_t i = 0; i < n; ++i) {
+            const double index = i < n / 2 ? 0.8 : 0.2;
+            signal[i] = IQ(static_cast<float>(0.3 * (1 + index * std::cos(2 * pi * 1000 * i / rate))), 0);
+        }
+        auto out = run({Demod::AM, 6070000, 4000}, rate, signal);
+        const double loud = rms(out.pcm, 3600, 12000), quiet = rms(out.pcm, 15600, 24000);
+        check(quiet > 1000 && loud / quiet > 3, "AM AGC flattened programme dynamics");
+    }
+}
+
+Capture run_status(Tuning tuning, std::span<const IQ> iq, std::vector<std::string>& status) {
+    Capture out;
+    ListenOptions options;
+    options.status = [&](std::string_view s) { status.emplace_back(s); };
+    ListenDemod demod(tuning, [&](uint32_t seq, int64_t tick, std::span<const int16_t> pcm) {
+        out.seq.push_back(seq);
+        out.tick.push_back(tick);
+        out.pcm.insert(out.pcm.end(), pcm.begin(), pcm.end());
+        return true;
+    }, options);
+    uint32_t seq = 0;
+    for (size_t i = 0; i < iq.size(); i += 4096)
+        demod.push(seq++, 12000, int64_t(i), iq.subspan(i, std::min<size_t>(4096, iq.size() - i)));
+    demod.finish();
+    return out;
+}
+
+void test_synchronous_am() {
+    constexpr double rate = 12000;
+    // Selective fading: the carrier 12 dB below each sideband, 20 Hz off the
+    // dial. The envelope detector folds the 1 kHz tone into a strong 2 kHz
+    // harmonic; synchronous AM locks and stays clean.
+    const auto faded = analytic(rate, 2.0, {{20, 0.05}, {1020, 0.2}, {-980, 0.2}});
+    std::vector<std::string> status;
+    auto sam = run_status({Demod::SAM, 6070000, 4000}, faded, status);
+    auto envelope = run({Demod::AM, 6070000, 4000}, rate, faded);
+    const size_t begin = sam.pcm.size() / 2;
+    const double sam_distortion = tone(sam.pcm, 2000, begin) / tone(sam.pcm, 1000, begin);
+    const double am_distortion = tone(envelope.pcm, 2000, begin) / tone(envelope.pcm, 1000, begin);
+    check(!status.empty() && status.back() == "LK:1", "SAM did not lock to a faded carrier");
+    check(tone(sam.pcm, 1000, begin) > 2000, "SAM audio too quiet");
+    check(sam_distortion < 0.05, "SAM distorted under selective fading");
+    check(am_distortion > 0.2, "fading test does not distort the envelope detector");
+
+    // Ordinary AM, 40 Hz off the dial: SAM plays it like the envelope detector.
+    const auto normal = am(rate, 2.0, 0.3, 1000, 0.5);
+    std::vector<IQ> shifted(normal.size());
+    for (size_t i = 0; i < normal.size(); ++i)
+        shifted[i] = normal[i] * std::polar(1.0f, static_cast<float>(2 * pi * 40 * i / rate));
+    status.clear();
+    auto locked = run_status({Demod::SAM, 6070000, 4000}, shifted, status);
+    auto plain = run({Demod::AM, 6070000, 4000}, rate, shifted);
+    const double ratio = tone(locked.pcm, 1000, begin) / tone(plain.pcm, 1000, begin);
+    check(!status.empty() && status.back() == "LK:1", "SAM did not lock 40 Hz off the dial");
+    check(ratio > 0.8 && ratio < 1.25, "SAM level differs from AM on an ordinary signal");
+
+    // Noise alone never reports a lock.
+    status.clear();
+    run_status({Demod::SAM, 6070000, 4000}, noise(size_t(rate * 2.0), 0.05), status);
+    check(std::ranges::find(status, "LK:1") == status.end(), "SAM locked to noise");
+}
+
 void test_gap_and_reset() {
     Tuning usb{Demod::USB, 14074000, 2400};
     auto signal = analytic(12000, 0.2, {{1000, 0.3}});
@@ -423,6 +519,8 @@ int main() {
         test_adjacent_interferer();
         test_bandwidth();
         test_fading_and_agc();
+        test_agc_pauses_and_dynamics();
+        test_synchronous_am();
         test_gap_and_reset();
         test_cancellation();
         test_duration_and_splits();

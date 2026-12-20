@@ -19,7 +19,7 @@ std::string rf(int hz) {
     return buf;
 }
 std::string width(Tuning t) {
-    if (t.demod==Demod::AM) return std::to_string(2*t.cut)+" Hz BW";
+    if (t.demod==Demod::AM || t.demod==Demod::SAM) return std::to_string(2*t.cut)+" Hz BW";
     if (t.demod==Demod::NFM) return t.cut<=11000?"12.5k channel":"25k channel";
     if (t.demod==Demod::WFM) return "200 kHz";
     return std::to_string(t.low())+"-"+std::to_string(t.cut)+" Hz";
@@ -219,7 +219,9 @@ void Screen::listen() {
     const int step=v.steps[preset.step];
     const std::string increment=step?to_string(step)+" Hz":listed_band(band)?"Channel":to_string(band.step)+" Hz";
     box(0,0,320,30,p.panel);
-    box(6,4,47,22,p.accent,4);
+    // SAM while receiving: green when locked to the carrier, red when not.
+    const bool sam=tune.demod==Demod::SAM && v.receiving();
+    box(6,4,47,22,sam?(v.carrier?p.good:p.mark):p.accent,4);
     text(14,7,39,label(tune.demod),p.bg,12);
     text(60,3,141,khz(tune.dial),p.text,20);
     text(182,9,31,"kHz",p.dim,10);
@@ -259,6 +261,7 @@ void Screen::listen() {
     std::string tail=std::string_view(band.name)=="NDB"?"   I Beacon ID   R Save":"   W Filter   R Save";
     if (tune.demod==Demod::NFM) tail=!v.squelch?"   Squelch off":v.carrier?"   Squelch open":"   Squelch closed";
     if (tune.demod==Demod::WFM) tail=v.rds.empty()?"   No RDS yet":"   "+rds(v.rds);
+    if (tune.demod==Demod::SAM) tail=v.carrier?"   Carrier locked":"   No carrier lock";
     text(7,133,220,file?(v.status.empty()?"Recorded audio  I Beacon ID":v.status):!v.label.empty()?v.label+"   6 Next frequency":
          v.hint.empty()?bank+tail:v.hint,p.dim,10);
     text(237,133,80,to_string(v.cursor)+" Hz",p.accent,10);

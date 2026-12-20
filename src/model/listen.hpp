@@ -65,7 +65,7 @@ struct ListenView {
     // Zero follows the bank. Memories store the index: append only.
     static constexpr std::array steps{0,10,100,1000,5000,12500,25000,100000};
     bool squelch=true;  // NFM noise squelch gates audio
-    bool carrier=false; // NFM squelch currently open
+    bool carrier=false; // NFM squelch currently open; SAM locked to the carrier
     std::string rds;    // "PI:ABCD PS:NAME" from broadcast FM
     bool playing_file() const { return state==State::Replay || state==State::Finished; }
     bool receiving() const { return state!=State::Setup && !playing_file(); }

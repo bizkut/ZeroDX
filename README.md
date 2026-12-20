@@ -19,7 +19,7 @@ ZeroDX never transmits.
   - RTTY, PSK31/63/125, NAVTEX, SITOR-B, DSC and NCDXF beacons.
   - SSTV and WeatherFax pictures, saved as PNG.
   - APRS, VHF ACARS and HFDL (aircraft over HF, with the bundled dumphfdl).
-- **Listen:** AM, USB, LSB, NFM and broadcast FM with RDS, on banks for broadcast, airband, marine, PMR446, 2 m/70 cm,
+- **Listen:** AM, synchronous AM, USB, LSB, NFM and broadcast FM with RDS, on banks for broadcast, airband, marine, PMR446, 2 m/70 cm,
   NOAA weather, CB, LW/NDB and more, plus five memories.
   - Airport lookup tunes an airport's frequencies.
   - An NDB beacon identifier names the beacon you are hearing.

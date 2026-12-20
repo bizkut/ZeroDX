@@ -42,72 +42,148 @@ struct HighPass {
     void reset() { z1 = z2 = 0; }
 };
 
-// Bounded peak AGC: instant envelope attack with slow decay, smoothed gain,
-// limited boost and cut, plus a soft output ceiling so audio never clips.
-struct Agc {
+// Soft output ceiling so audio never clips.
+double limit(double y) {
+    constexpr double knee = 0.7, ceiling = 0.95;
+    const double magnitude = std::abs(y);
+    if (magnitude <= knee) return y;
+    return std::copysign(knee + (ceiling - knee) * std::tanh((magnitude - knee) / (ceiling - knee)), y);
+}
+
+double smoothing(double seconds) { return 1 - std::exp(-1.0 / (sample_rate * seconds)); }
+
+// SSB: hang AGC. Voice peaks set the gain at once; the gain holds for 1 s
+// after the last peak (anything within 6 dB of it), then recovers at about
+// 14 dB/s. Pauses between words therefore stay at their own level instead of
+// being lifted to speech volume (the earlier 30 ms release did that: on a live
+// 40 m contact the audio level moved 1.8 dB while the signal swung 19.5 dB).
+struct HangAgc {
     static constexpr double target = 0.18;
     static constexpr double max_gain = 40.0;
     static constexpr double min_gain = 0.02;
-    double env = 0;
-    double gain = 1.0;
-    double env_release = 1 - std::exp(-1.0 / (sample_rate * 0.05));
-    double gain_attack = 1 - std::exp(-1.0 / (sample_rate * 0.005));
-    double gain_release = 1 - std::exp(-1.0 / (sample_rate * 0.03));
+    static constexpr int hang = sample_rate;     // 1 s
+    const double decay = smoothing(0.6);         // 8.7 dB per time constant
+    const double attack = smoothing(0.005);
+    const double rise = smoothing(0.05);
+    double env = 0, gain = 1.0;
+    int hold = 0;
     double run(double x) {
-        double level = std::abs(x);
-        env = level > env ? level : env + (level - env) * env_release;
-        double want = target / std::max(env, 1e-6);
-        want = std::clamp(want, min_gain, max_gain);
-        double rate = want < gain ? gain_attack : gain_release;
-        gain += (want - gain) * rate;
-        double y = x * gain;
-        constexpr double knee = 0.7, ceiling = 0.95;
-        double magnitude = std::abs(y);
-        if (magnitude > knee) {
-            double limited = knee + (ceiling - knee) *
-                std::tanh((magnitude - knee) / (ceiling - knee));
-            y = std::copysign(limited, y);
-        }
-        return y;
+        const double level = std::abs(x);
+        if (level >= env) { env = level; hold = hang; }
+        else if (level >= 0.5 * env) hold = hang;
+        else if (hold > 0) --hold;
+        else env += (level - env) * decay;
+        const double want = std::clamp(target / std::max(env, 1e-9), min_gain, max_gain);
+        gain += (want - gain) * (want < gain ? attack : rise);
+        return limit(x * gain);
     }
-    void reset() { env = 0; gain = 1.0; }
+    void reset() { env = 0; gain = 1.0; hold = 0; }
+};
+
+// AM and synchronous AM: gain from the carrier, averaged over 40 ms, so the
+// programme keeps its own loudness changes while fading is followed (a 9:1
+// fade at 0.5 Hz stays within 1.33:1; 60 ms lags it to 1.52:1). The cost is
+// about 4% gain ripple at 100 Hz audio. 100%
+// modulation peaks at 0.6. The boost cap matches the SSB AGC's: full output
+// from the same weakest input.
+struct CarrierAgc {
+    static constexpr double full_scale = 0.6;
+    static constexpr double max_gain = HangAgc::max_gain * full_scale / HangAgc::target;
+    static constexpr double min_gain = HangAgc::min_gain;
+    const double follow = smoothing(0.04);
+    double carrier = -1;
+    double run(double audio, double level) {
+        carrier = carrier < 0 ? level : carrier + (level - carrier) * follow;
+        return limit(audio * std::clamp(full_scale / std::max(carrier, 1e-9), min_gain, max_gain));
+    }
+    void reset() { carrier = -1; }
+};
+
+// Synchronous AM: a second-order PLL (25 Hz natural frequency, damping 0.707)
+// locks to the carrier; the in-phase arm is the audio. Unlike the envelope it
+// stays undistorted when selective fading takes the carrier below the
+// sidebands. The phase error is the quadrature arm over the carrier magnitude
+// (a 10 ms average of the derotated signal, where symmetric sidebands cancel),
+// limited to +/-1: an atan2 detector would read 180 degrees whenever an
+// overmodulated in-phase arm goes negative. Lock: the cosine of that average
+// phasor's angle, averaged over 0.2 s, above 0.8 to lock and below 0.5 to lose
+// it. Unlocked, the envelope is used.
+struct CarrierPll {
+    const double wn = 2 * pi * 25 / sample_rate;
+    const double proportional = 2 * 0.707 * wn, integral = wn * wn;
+    const double max_freq = 2 * pi * 300 / sample_rate;
+    const double track = smoothing(0.01), average = smoothing(0.2);
+    double phase = 0, freq = 0, carrier_i = 0, carrier_q = 0, quality = 0;
+    bool locked = false;
+    // Returns the in-phase arm.
+    double run(double re, double im) {
+        const double c = std::cos(phase), s = std::sin(phase);
+        const double i = re * c + im * s, q = im * c - re * s;
+        carrier_i += (i - carrier_i) * track;
+        carrier_q += (q - carrier_q) * track;
+        const double magnitude = std::max(std::hypot(carrier_i, carrier_q), 1e-12);
+        const double error = std::clamp(q / magnitude, -1.0, 1.0);
+        freq = std::clamp(freq + integral * error, -max_freq, max_freq);
+        phase = std::remainder(phase + freq + proportional * error, 2 * pi);
+        quality += (carrier_i / magnitude - quality) * average;
+        locked = locked ? quality > 0.5 : quality > 0.8;
+        return i;
+    }
+    void reset() { phase = freq = carrier_i = carrier_q = quality = 0; locked = false; }
 };
 
 } // namespace
 
 struct ListenDemod::State final : detail::IqChannel {
-    State(Tuning t, UsbDemod::Sink output)
-        : IqChannel(std::move(output)), envelope(t.demod==Demod::AM),
+    State(Tuning t, UsbDemod::Sink output, ListenStatus status)
+        : IqChannel(std::move(output)), demod(t.demod), status(std::move(status)),
           taps(bandpass(t.demod==Demod::USB?t.low():-t.cut,
                         t.demod==Demod::LSB?-t.low():t.cut)) {
         highpass.init(t.low());
     }
 
-    const bool envelope;
+    const Demod demod;
+    const ListenStatus status;
     const Taps taps;
     HighPass highpass;
-    Agc agc;
+    HangAgc hang_agc;
+    CarrierAgc carrier_agc;
+    CarrierPll pll;
+    std::optional<bool> reported;
 
     void reset_detector() override {
         highpass.reset();
-        agc.reset();
+        hang_agc.reset();
+        carrier_agc.reset();
+        pll.reset();
     }
 
     void detect(const IQ* samples,std::span<int16_t> output) override {
         for (auto& pcm:output) {
             double value;
-            if (envelope) {
+            if (demod==Demod::USB || demod==Demod::LSB) value=hang_agc.run(highpass.run(sideband(samples,taps)));
+            else {
                 // AM has a symmetric real filter. Reject adjacent carriers
-                // before envelope detection so they cannot beat into audio.
+                // before detection so they cannot beat into audio.
                 float re=0,im=0;
                 for (size_t j=0;j<taps.size();++j) {
                     re+=samples[j].real()*taps[j].real();
                     im+=samples[j].imag()*taps[j].real();
                 }
-                value=std::hypot(re,im);
-            } else value=sideband(samples,taps);
+                const double envelope=std::hypot(re,im);
+                double detected=envelope;
+                if (demod==Demod::SAM) {
+                    const double in_phase=pll.run(re,im);
+                    if (pll.locked) detected=in_phase;
+                }
+                value=carrier_agc.run(highpass.run(detected),envelope);
+            }
             ++samples;
-            pcm=static_cast<int16_t>(std::lround(32767*agc.run(highpass.run(value))));
+            pcm=static_cast<int16_t>(std::lround(32767*value));
+        }
+        if (demod==Demod::SAM && status && reported!=pll.locked) {
+            reported=pll.locked;
+            status(pll.locked?"LK:1":"LK:0");
         }
     }
 };
@@ -390,7 +466,7 @@ std::optional<std::pair<int,int>> demod_range(Demod demod,int dial) {
     };
     switch (demod) {
     case Demod::AM: if (auto r=in(100000,30000000)) return r; return in(118000000,137000000);
-    case Demod::USB: case Demod::LSB: return in(100000,30000000);
+    case Demod::USB: case Demod::LSB: case Demod::SAM: return in(100000,30000000);
     // The civil airband is AM only.
     case Demod::NFM: if (auto r=in(25000000,117999999)) return r; return in(137000001,1000000000);
     case Demod::WFM: return in(64000000,108000000);
@@ -407,7 +483,7 @@ std::vector<Demod> demods_at(int dial) {
 std::span<const int> Tuning::cuts() const {
     static constexpr int am[]{2500,3200,4000},sideband[]{2000,2400,3000},nfm[]{11000,16000},wfm[]{200000};
     switch (demod) {
-    case Demod::AM: return am;
+    case Demod::AM: case Demod::SAM: return am;
     case Demod::NFM: return nfm;
     case Demod::WFM: return wfm;
     default: return sideband;
@@ -416,7 +492,7 @@ std::span<const int> Tuning::cuts() const {
 
 int default_cut(Demod demod) {
     switch (demod) {
-    case Demod::AM: return 4000;
+    case Demod::AM: case Demod::SAM: return 4000;
     case Demod::NFM: return 16000;
     case Demod::WFM: return 200000;
     default: return 2400;
@@ -428,7 +504,7 @@ ListenDemod::ListenDemod(Tuning tuning,UsbDemod::Sink sink,ListenOptions options
     if ((options.shift_hz || options.tap!=DataTap::None) && !tuning.fm())
         throw std::invalid_argument("Tuning offset and data tap apply to FM only");
     if (tuning.fm()) fm=std::make_unique<Fm>(tuning,std::move(sink),std::move(options));
-    else state=std::make_unique<State>(tuning,std::move(sink));
+    else state=std::make_unique<State>(tuning,std::move(sink),std::move(options.status));
 }
 ListenDemod::~ListenDemod()=default;
 bool ListenDemod::push(uint32_t seq,double rate,int64_t tick,std::span<const IQ> samples) {

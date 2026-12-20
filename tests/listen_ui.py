@@ -116,7 +116,7 @@ for source in ('kiwi', 'kiwi-iq', 'rtl_tcp', 'spy'):
         (root/'schedules.json').write_text(json.dumps(dict(schema=1, catalogs=[dict(source='Lab', version='1', updated='2026-01-01',rows=[row])])))
         with subprocess.Popen([app, root, shots, source], env={**os.environ, 'ZERODX_KIWI_PASSWORD':''}) as child:
             try:
-                for i in range(4 if source=='spy' else 1):
+                for i in range(4 if source=='spy' else 2):
                     conn, _ = listener.accept()
                     with conn:
                         session(conn, source, i)

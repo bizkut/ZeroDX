@@ -73,7 +73,14 @@ int main(int argc,char** argv) try {
     keys("78");check(v.state==State::Setup,"pending stop");
     keys("7");listen(900,1800);keys("x-+");shot("am");
     check(v.cursor==1050 && m.volume==50 && m.muted && m.rows.empty(),"digital or playback state");
-    if (source!="spy") { keys("88");check(m.page==Page::Home,"stop");return 0; }
+    if (source!="spy") {
+        // Synchronous AM on the same AM test signal: V cycles AM, USB, LSB, SAM.
+        keys("8");check(v.state==State::Setup,"stop");
+        keys("vvv");check(tune.demod==Demod::SAM && tune.cut==4000,"V did not reach SAM");
+        keys("7");until([&]{return v.state==State::Live && v.carrier;});
+        listen(900,1800);shot("sam");
+        keys("88");check(m.page==Page::Home,"stop");return 0;
+    }
     keys("r");until([&]{return m.hint.starts_with("Saved ");});
     keys("v");listen(1000,1700);shot("usb");
     keys("vw");listen(1700,1000);check(tune.cut==3000,"bandwidth");shot("lsb");
