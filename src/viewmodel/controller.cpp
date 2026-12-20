@@ -788,14 +788,19 @@ void Controller::handle(int c) {
             if (c == 13 && m.page == Page::Decode && !m.rows.empty()) open(Page::Detail);
             else m.page = m.page == Page::Radio ? Page::Decode : Page::Radio;
         } else if (c == 'b') open(Page::Home);
-        else if (c == 'w') { m.narrow = !m.narrow; audio(); }
+        else if (c == 'w') {
+            m.narrow = !m.narrow;
+            audio();
+            notify(m.narrow ? "Narrow filter, 10 Hz cursor steps" : "Wide filter, 50 Hz cursor steps");
+        }
         else if (c == '[' || c == ']' || c == '0') { radio.seek(c == '[' ? -5 : c == ']' ? 5 : 0); notify(c == '0' ? "Live edge" : "Audio seek 5 s"); }
         else if (delta && sideways && s.current() && s.current()->receiver.source != Source::Replay) {
             r.mode = s.request.mode;
             r.dial = std::clamp(s.current()->dial + delta * 100, 1, 2000000000);
             start();
         } else if (delta && m.page == Page::Decode) m.selected = wrap(m.selected, delta, m.rows.size());
-        else if (delta) { m.cursor = std::clamp(m.cursor + delta * 50, 200, 3800); audio(); }
+        // Fine steps go with the narrow (+/-180 Hz) listening filter.
+        else if (delta) { m.cursor = std::clamp(m.cursor + delta * (m.narrow ? 10 : 50), 200, 3800); audio(); }
     } else if (m.page == Page::Files) {
         if (delta) m.selected = wrap(m.selected, delta, m.files.size());
         if (c == 8 && !m.files.empty()) { m.confirm_delete = true; return; }

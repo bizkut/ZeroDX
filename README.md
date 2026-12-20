@@ -63,7 +63,7 @@ The softkey row at the bottom of every screen (keys **4**–**8**) shows what yo
 | **K** | Stop |
 
 While decoding, **A** switches to another mode (keeping the receiver when it can), **V** identifies the signal under
-the cursor (FT8, FT4, JS8, CW, WSPR, RTTY, PSK31/63/125, NAVTEX, SITOR-B, DSC, SSTV and WeatherFax; move it with **F**/**X**), **N** tries the next receiver, **S** picks one, **L** locks it and **R** saves the last minute of audio.
+the cursor (FT8, FT4, JS8, CW, WSPR, RTTY, PSK31/63/125, NAVTEX, SITOR-B, DSC, SSTV and WeatherFax; move it with **F**/**X**, 50 Hz a step, or 10 Hz with the narrow filter **W**), **N** tries the next receiver, **S** picks one, **L** locks it and **R** saves the last minute of audio.
 
 ### Your own receivers
 

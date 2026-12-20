@@ -144,6 +144,13 @@ int main(int argc,char** argv) try {
     // with the mark it measured; Switch replays in RTTY at that tone.
     until([&]{return s.status==Status::Finished;},"PSK31 replay of the RTTY recording did not finish",40s);
     keys("xxxxxxxxxxx"); check(m.cursor==2050,"X did not move the cursor to 2050 Hz");
+    // W (narrow filter) makes the steps 10 Hz; off again, 50 Hz.
+    keys("w"); check(m.narrow,"W did not narrow the filter");
+    keys("xx"); check(m.cursor==2070,"narrow filter did not give 10 Hz cursor steps");
+    shot("cursor-narrow");
+    keys("ff"); keys("w"); check(!m.narrow && m.cursor==2050,"W did not restore the wide filter");
+    keys("x"); check(m.cursor==2100,"wide filter did not give 50 Hz cursor steps");
+    keys("f");
     keys("v"); check(m.page==Page::Signal,"V did not open Signal ID");
     until([&]{return !m.probe.pending;},"Signal ID did not finish",60s);
     check(m.probe.result.mode==Mode::RTTY && std::abs(m.probe.result.tone_hz-2125)<=6 && !m.probe.result.reverse,

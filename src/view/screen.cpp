@@ -247,6 +247,13 @@ void Screen::receiver() {
     text(237, 32, 81, progress, p.accent, 10);
     if (m.page == Page::Radio) {
         waterfall(46,102,m.cursor);
+        // Cursor readout over the spectrum: audio Hz, and the RF it marks on
+        // a USB dial (not for FM data modes, whose audio is demodulated FM).
+        std::string at = std::to_string(m.cursor) + " Hz";
+        if (pair->dial && !vhf_data(mode)) at += "  " + frequency(pair->dial + m.cursor);
+        if (m.narrow) at += "  NARROW";
+        // The spectrum is dark in both themes: the dark theme's accent reads on it.
+        text(4, 47, 200, at, 0x48ceff, 10);
     } else {
         if (images(mode)) {
             // The picture as received so far; complete ones are saved to images/.
