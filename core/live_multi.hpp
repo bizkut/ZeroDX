@@ -5,6 +5,12 @@
 namespace zdx {
 inline constexpr int split_center=14086000;
 inline constexpr int split_rate=48000;
+// The source delivers IQ slower than real time (measured live: public
+// SpyServers sending 21 or 12 of a claimed 48-57 kS/s). Another receiver may
+// work, so Automatic tries the next one.
+struct SlowSource : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 struct LiveHooks {
     std::function<void(int64_t,int)> stream;
     ChannelSink decoded;

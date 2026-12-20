@@ -7,6 +7,7 @@
 #include "core/slots.hpp"
 #include "core/wspr/wspr.hpp"
 
+#include "core/live_multi.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -323,7 +324,16 @@ void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
         } else {
             const int64_t end_tick=first_tick+std::llround(double(position+iq.size())*sample_rate/live_rate);
             const int64_t expected_end_ms=int64_t(__int128(end_tick)*1000/sample_rate);
-            if (now-expected_end_ms>1000) throw std::runtime_error("Live stream time backlog");
+            if (now-expected_end_ms>1000) {
+                // Received samples cover less time than has passed: report
+                // what arrives per second against what the receiver claims.
+                const double seconds=double(now-first_tick/12)/1000;
+                const double delivered=seconds>0 ? double(position+int64_t(iq.size()))/seconds : 0;
+                char why[96];
+                std::snprintf(why,sizeof why,"Receiver sends %.0f of %.0f kS/s: too slow for Multi",
+                              delivered/1000,live_rate/1000.0);
+                throw SlowSource(why);
+            }
         }
         if (hooks.stream && (!last_stream_ms || now-*last_stream_ms>250)) {
             hooks.stream(first_tick+std::llround(double(position)*sample_rate/live_rate),live_rate);

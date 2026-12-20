@@ -227,7 +227,26 @@ void rejections() {
             now = 6010;
             sink(1, 48000, block);
         }, [&] { return now; });
-    }, "time backlog");
+    }, "too slow for Multi");
+    // Measured live: a server claiming 48 kS/s that sends 21.6 kS/s. Arrival
+    // at 45% of real time stops within seconds with the delivered rate.
+    {
+        int64_t clock = 0;
+        std::string why;
+        try {
+            decode_stream(1u, {}, {}, [&](IqSink sink) {
+                std::vector<IQ> block(4800); // 100 ms of samples every 222 ms
+                for (uint32_t seq = 0; seq < 100; ++seq) {
+                    clock += 222;
+                    if (!sink(seq, 48000, block)) return;
+                }
+            }, [&] { return clock; });
+        } catch (const SlowSource& e) { why = e.what(); }
+        const int sends = why.starts_with("Receiver sends ") ? std::atoi(why.c_str() + 15) : 0;
+        require(sends >= 20 && sends <= 24 && why.find("of 48 kS/s: too slow for Multi") != std::string::npos,
+                "slow source not reported with its rate");
+        require(clock < 5000, "slow source not stopped within seconds");
+    }
     expect_throw([&] {
         decode_stream(1u << 2, {}, {}, [&](IqSink sink) {
             std::vector<IQ> block(480);

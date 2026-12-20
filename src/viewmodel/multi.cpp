@@ -16,7 +16,7 @@ struct MultiJob {
     std::vector<Report> reports;
     int64_t tick=0;
     int rate=0;
-    bool done=false;
+    bool done=false, slow=false;
     std::string error;
     std::jthread worker;
 
@@ -32,10 +32,13 @@ struct MultiJob {
             reports.push_back({ch,t,rows});
         };
         std::string reason="Stream ended";
+        bool too_slow=false;
         try { run_multi(receiver,mask,std::move(hooks),stop); }
+        catch (const SlowSource& ex) { reason=ex.what(); too_slow=true; }
         catch (const std::exception& ex) { reason=ex.what(); }
         std::lock_guard lock(mutex);
         error=std::move(reason);
+        slow=too_slow;
         done=true;
     }) {}
 };
@@ -75,10 +78,11 @@ void Controller::multi_tick() {
     if (!multi_job) return;
     auto& job=*multi_job;
     std::vector<MultiJob::Report> reports;
-    bool done;
+    bool done, slow;
     {
         std::lock_guard lock(job.mutex);
         done=job.done;
+        slow=job.slow;
         if (!done && job.tick==v.tick && job.reports.empty()) return;
         v.tick=job.tick; v.rate=job.rate;
         reports.swap(job.reports);
@@ -100,7 +104,9 @@ void Controller::multi_tick() {
         }
     }
     if (!done) return;
-    const bool retry=!v.stopping && !v.rate && v.selected.empty() && attempted.size()<3;
+    // Automatic moves on after a failed connection or a receiver too slow to
+    // keep up; a chosen receiver never silently switches.
+    const bool retry=!v.stopping && (!v.rate || slow) && v.selected.empty() && attempted.size()<3;
     v.status=v.stopping?"Stopped":job.error;
     multi_job.reset();
     v.running=v.reading=v.stopping=false;
