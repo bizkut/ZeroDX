@@ -382,8 +382,8 @@ These are receive-only priorities. Keep broadcast listening separate from digita
 
 | Addition | Built | Off air |
 | --- | --- | --- |
-| MW/SW broadcast AM | Yes, phase 10 | Carrier scan only (MW, 119 channels on the Cardputer); listening to a station is not recorded |
-| USB/LSB voice, CB | Yes, phase 10 | Not recorded |
+| MW/SW broadcast AM | Yes, phase 10 | Yes: MW and SW stations from Japan and Australia, checked against raw IQ; Cardputer 5% of one core |
+| USB/LSB voice, CB | Yes, phase 10 | LSB yes (40 m contact, checked against raw IQ); USB voice and CB not yet |
 | JS8 Slow, Fast, Turbo | Yes, phases 11 and 9 (Multi) | No JS8 traffic heard yet |
 | 60 m digital | Yes, manual only, phase 11 | No: four empty FT8 slots |
 | 6 m and 2 m weak signal | Yes, manual only, phase 11 | No |
@@ -392,7 +392,7 @@ These are receive-only priorities. Keep broadcast listening separate from digita
 | VHF/UHF channel banks | Yes, phase 13 | FM broadcast with RDS yes; airband, marine and PMR voice no |
 | Satellite passes; FT8 Fox/Hound, MSK144, Q65; analog TV | No | — |
 
-Synchronous AM waits for the phase 10 on-air and Cardputer resource checks of ordinary AM and USB/LSB.
+Ordinary AM and LSB passed the phase 10 on-air and Cardputer checks; synchronous AM can follow. Open first: whether SSB needs a slower AGC (phase 10 finding).
 
 The original priorities and gates:
 
@@ -504,6 +504,7 @@ Keep OpenWebRX, SDR++ Server and additional hardware out of the source menu. Kiw
 - **SpyServer gain:** Airspy One and RTL SpyServers leave scaling to the client; without it their (often forced 8-bit) IQ is silent. ZeroDX sets the device gain to two thirds of its range, calibrates the IQ digital gain on the first 50 ms blocks to about −18 dBFS and restores the server's own device gain on disconnect. Airspy HF+ servers keep their settings. Verified on the Cardputer with a public RTL SpyServer (audio −24 dBFS after AGC). The Airspy One path is covered by the protocol test only; the one public Airspy One tried was too slow to confirm after the fix. Off-air airband voice from a public receiver is not yet confirmed: the ATIS frequencies probed were not audible on the idle receivers available.
 - **Memories:** choose one of five slots using **4/5**. **6 Save** stores the current band, dial, mode, step and filter in that slot; **7 Load** recalls it. Backspace clears a slot. Receiver selection is separate. Tuning changes restart the stream and clear old audio after a short key-repeat delay. Public Airspy selection requires idle single-client access and full control.
 - **Filters:** AM bandwidth is 5, 6.4 or 8 kHz total. SSB audio runs from 200 Hz to 2, 2.4 or 3 kHz. **E** cycles bank spacing, 10 Hz, 100 Hz, 1 kHz and 5 kHz. The amateur voice presets use US reference ranges. The 40-channel US/CEPT CB plan follows ascending frequency, so channel 22 is followed by 24, 25, then 23. UK 27/81 uses its own grid.
+- *On air, 20 Dec 2026 10:09-10:30 UTC, through `run_listen` (the app's Listen path) on public KiwiSDRs, desktop:* AM on NHK 594 kHz (Yokohama receiver, carrier 46 dB), a Sydney-area MW station on 1233 kHz and Radio Nikkei 3.925 MHz shortwave each played 60 s as one unbroken stream; LSB on a 40 m Japanese voice contact at 7.1078 MHz (signal 7.1051-7.1076 MHz) as well. To confirm the audio is the station and not noise, raw IQ was captured on a second channel of the same receiver at the same time: the voice band of ZeroDX's LSB audio (against a noise-only band of the same audio) follows the raw signal power with correlation 0.92 within 0.1 s, and NHK's 100 ms audio levels follow its raw envelope at 0.60; an independent envelope demodulation of NHK's IQ has the same audio spectrum as ZeroDX's. A Melbourne site dropped both of its receivers after about 9 s as busy (site limit; a Sydney receiver ran 60 s). *Cardputer, same receiver, 60 s each:* AM 4.9% and LSB 5.3% of one core, 12 MB peak, no breaks, 56-57 °C, no throttling. Recordings in `recordings/phase10-2026-12-20/` (not in git). *Finding:* the fast AGC (30 ms gain release, up to 32 dB boost) lifts pauses to speech level: the raw LSB signal swung 0-19.5 dB above noise while ZeroDX's audio level moved 1.8 dB, so silence between words plays as loud hiss. Whether that needs a slower, hang-type AGC for SSB is a listening judgement still open.
 - **Acceptance:** test known AM modulation on both sidebands, adjacent-channel rejection, fading, USB/LSB isolation, resampling, gap reset and tuning boundaries. Check the actual receive passband before connecting. Verify both themes, audio, saved recordings and stop behavior. Require on-air and physical resource checks before claiming a receiver is proven. Defer synchronous AM until ordinary AM is reliable.
 
 ### 11. Amateur digital modes and bands
