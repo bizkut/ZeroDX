@@ -32,9 +32,9 @@ struct Result {
 
 // Own the completed PCM independently of the channel's next slot. Include
 // dispatch latency, but not time spent waiting for the caller to collect it.
-std::future<Result> start_wspr(Slot slot,size_t index) {
-    return std::async(std::launch::async,[slot=std::move(slot),index,start=Clock::now()] {
-        auto messages=decode_wspr(slot.samples,slot.start/sample_rate,channels20[index].dial);
+std::future<Result> start_wspr(Slot slot,size_t index,int dial) {
+    return std::async(std::launch::async,[slot=std::move(slot),index,dial,start=Clock::now()] {
+        auto messages=decode_wspr(slot.samples,slot.start/sample_rate,dial);
         const double work=std::chrono::duration<double>(Clock::now()-start).count();
         return Result{slot.start,index,std::move(messages),
                       deadline_load(work,double(slot_samples(Mode::WSPR))/sample_rate)};
@@ -71,17 +71,18 @@ public:
         const auto utc=slot.start/sample_rate;
         switch (channel.mode) {
         case Mode::FT8: case Mode::FT4: return decode_ftx(channel.mode,slot.samples);
-        case Mode::JS8: return js8->decode(slot.samples,utc);
+        case Mode::JS8: case Mode::JS8Slow: case Mode::JS8Fast: case Mode::JS8Turbo:
+            return js8->decode(slot.samples,utc);
         case Mode::WSPR: return decode_wspr(slot.samples,utc,channel.dial);
         case Mode::CW: throw std::logic_error("CW is not slotted");
-        default: break; // not a 20 m split channel
+        default: break;
         }
         throw std::logic_error("Invalid channel mode");
     }
-    Pipeline(size_t i,const MultiInput& input,ChannelStats& stat)
-        : Pipeline(i,input.rate,input.center,input.start_ms*12,stat) {}
-    Pipeline(size_t i,int rate_,int center,int64_t first_tick,ChannelStats& stat)
-        : index(i), channel(channels20[i]), rate(rate_), offset(channel.dial-center),
+    Pipeline(size_t i,const MultiBand& band,const MultiInput& input,ChannelStats& stat)
+        : Pipeline(i,band,input.rate,input.center,input.start_ms*12,stat) {}
+    Pipeline(size_t i,const MultiBand& band,int rate_,int center,int64_t first_tick,ChannelStats& stat)
+        : index(i), channel(band.channels[i]), rate(rate_), offset(channel.dial-center),
           first(first_tick), step(std::polar(1.,-2*std::numbers::pi*offset/rate)), stats(stat),
           slots(channel.mode,[this](Slot&& slot){submit(std::move(slot));}),
           demod([this](uint32_t seq,int64_t tick,std::span<const int16_t> pcm){
@@ -91,7 +92,7 @@ public:
               stats.pcm_samples+=int64_t(pcm.size());
               return true;
           }) {
-        if (channel.mode==Mode::JS8) js8.emplace();
+        if (is_js8(channel.mode)) js8.emplace(channel.mode);
     }
     void push(uint32_t seq,int64_t position,std::span<const IQ> iq,std::span<IQ> scratch) {
         if (offset) {
@@ -141,7 +142,9 @@ MultiStats replay_channels(const MultiInput& input,ChannelSink sink,std::stop_to
     using namespace multi_detail;
     const auto check_stop=[&]{ if (stop.stop_requested()) throw std::runtime_error("Channel replay cancelled"); };
     check_stop();
-    if (!input.mask || input.mask>=(1u<<channels20.size())) throw std::invalid_argument("Select 1-4 channels");
+    if (input.band>=multi_bands.size()) throw std::invalid_argument("Unknown multi band");
+    const auto& band=multi_bands[input.band];
+    if (!input.mask || input.mask>=(1u<<band.channels.size())) throw std::invalid_argument("Select at least one channel");
     if (input.rate<12000 || input.rate>3072000 || input.center<=0)
         throw std::invalid_argument("Set actual IQ rate and RF center");
     if (input.start_ms<0 || input.start_ms>253402300799999LL) throw std::invalid_argument("Invalid UTC start");
@@ -153,10 +156,10 @@ MultiStats replay_channels(const MultiInput& input,ChannelSink sink,std::stop_to
     MultiStats stats;
     stats.seconds=double(total)/input.rate;
     int64_t period=slot_samples(Mode::WSPR);
-    std::array<std::optional<Pipeline>,channels20.size()> pipelines;
-    for (size_t i=0;i<channels20.size();++i) {
+    std::array<std::optional<Pipeline>,multi_channel_count> pipelines;
+    for (size_t i=0;i<band.channels.size();++i) {
         if (!(input.mask&(1u<<i))) continue;
-        const auto& channel=channels20[i];
+        const auto& channel=band.channels[i];
         if (!covers_channel(input.rate,input.center,channel.dial))
             throw std::invalid_argument(std::string(label(channel.mode))+" needs "+std::to_string(channel.dial-200)+
                                         " to "+std::to_string(channel.dial+3400)+" Hz");
@@ -165,7 +168,7 @@ MultiStats replay_channels(const MultiInput& input,ChannelSink sink,std::stop_to
         if (__int128(total)*sample_rate<__int128(skip+length)*input.rate)
             throw std::invalid_argument("No complete UTC slot for "+std::string(label(channel.mode)));
         period=std::min(period,length);
-        pipelines[i].emplace(i,input,stats.channel[i]);
+        pipelines[i].emplace(i,band,input,stats.channel[i]);
     }
     std::ifstream file(input.path,std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open IQ recording");
@@ -184,7 +187,7 @@ MultiStats replay_channels(const MultiInput& input,ChannelSink sink,std::stop_to
         if (row.load>1) throw std::runtime_error("WSPR missed its 120 s deadline");
         ++stats.channel[row.index].slots;
         stats.channel[row.index].messages+=row.messages.size();
-        if (sink) sink(channels20[row.index],row.tick,row.messages);
+        if (sink) sink(band.channels[row.index],row.tick,row.messages);
         check_stop();
     };
     int last_percent=-1;
@@ -209,19 +212,19 @@ MultiStats replay_channels(const MultiInput& input,ChannelSink sink,std::stop_to
         }
         // Independent decoders can run concurrently. Their outputs are
         // disjoint; the UI and CLI receive deterministic, serialized callbacks.
-        std::array<Result,2*channels20.size()> results;
-        std::array<std::future<void>,channels20.size()> jobs;
+        std::array<Result,2*multi_channel_count> results;
+        std::array<std::future<void>,multi_channel_count> jobs;
         size_t used=0,njobs=0;
         if (wspr.valid() && wspr.wait_for(std::chrono::seconds(0))==std::future_status::ready)
             publish(wspr.get());
         for (size_t i=0;i<pipelines.size();++i) {
             auto& pipe=pipelines[i];
             if (!pipe || !pipe->queued()) continue;
-            if (channels20[i].mode==Mode::WSPR && period<slot_samples(Mode::WSPR)) {
+            if (band.channels[i].mode==Mode::WSPR && period<slot_samples(Mode::WSPR)) {
                 // Never queue a second WSPR job. Backpressure here still
                 // counts against the fast window, unlike the final EOF drain.
                 if (wspr.valid()) publish(wspr.get());
-                wspr=start_wspr(pipe->take_single(),i);
+                wspr=start_wspr(pipe->take_single(),i,band.channels[i].dial);
                 continue;
             }
             auto* out=results.data()+used;
@@ -242,19 +245,19 @@ MultiStats replay_channels(const MultiInput& input,ChannelSink sink,std::stop_to
     return stats;
 }
 
-void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
+void decode_stream(const MultiBand& band,unsigned mask,LiveHooks hooks,std::stop_token stop,
                    const std::function<void(IqSink)>& receive,
                    std::function<int64_t()> now_ms) {
     using namespace multi_detail;
     const auto check_stop=[&]{ if (stop.stop_requested()) throw std::runtime_error("Multi-channel stream cancelled"); };
     check_stop();
-    if (!mask || mask>=(1u<<channels20.size())) throw std::invalid_argument("Select 1-4 channels");
+    if (!mask || mask>=(1u<<band.channels.size())) throw std::invalid_argument("Select at least one channel");
     if (!receive || !now_ms) throw std::invalid_argument("Expected IQ receiver and arrival clock");
     // Live stream state. The receive contract delivers packets and invokes
     // both callbacks serially on this thread.
-    std::array<std::optional<Pipeline>,channels20.size()> pipelines;
-    std::array<ChannelStats,channels20.size()> live_stats;
-    std::array<std::future<Result>,channels20.size()> jobs;
+    std::array<std::optional<Pipeline>,multi_channel_count> pipelines;
+    std::array<ChannelStats,multi_channel_count> live_stats;
+    std::array<std::future<Result>,multi_channel_count> jobs;
     std::vector<IQ> scratch;
     std::optional<uint32_t> expected_seq;
     std::optional<int64_t> last_stream_ms, last_now_ms;
@@ -264,11 +267,11 @@ void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
     auto publish=[&](const Result& row) {
         check_stop();
         if (row.load>1) throw std::runtime_error("Channel slot missed its deadline");
-        if (hooks.decoded) hooks.decoded(channels20[row.index],row.tick,row.messages);
+        if (hooks.decoded) hooks.decoded(band.channels[row.index],row.tick,row.messages);
         check_stop();
     };
     auto collect=[&](bool wait_all) {
-        std::array<Result,channels20.size()> done;
+        std::array<Result,multi_channel_count> done;
         size_t used=0;
         for (size_t i=0;i<jobs.size();++i) {
             if (!jobs[i].valid()) continue;
@@ -289,7 +292,7 @@ void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
                 throw std::runtime_error("Channel slot missed its deadline");
             publish(jobs[i].get());
         }
-        const double budget=double(slot_samples(channels20[i].mode))/sample_rate;
+        const double budget=double(slot_samples(band.channels[i].mode))/sample_rate;
         Pipeline* target=&pipe;
         jobs[i]=std::async(std::launch::async,
             [target,slot=std::move(slot),i,start=Clock::now(),budget]() mutable {
@@ -309,17 +312,17 @@ void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
         const auto now=now_ms();
         if (last_now_ms && now<*last_now_ms) throw std::runtime_error("Live arrival clock moved backwards");
         if (!started) {
-            for (size_t i=0;i<channels20.size();++i) {
+            for (size_t i=0;i<band.channels.size();++i) {
                 if (!(mask&(1u<<i))) continue;
-                if (!covers_channel(rate_int,split_center,channels20[i].dial))
-                    throw std::invalid_argument(std::string(label(channels20[i].mode))+" does not fit the 20 m split");
+                if (!covers_channel(rate_int,band.center,band.channels[i].dial))
+                    throw std::invalid_argument(std::string(label(band.channels[i].mode))+" does not fit the "+band.name+" split");
             }
             live_rate=rate_int;
             // Anchor the stream clock at the end of the first block's arrival.
             first_tick=now*12-std::llround(double(iq.size())*sample_rate/live_rate);
-            for (size_t i=0;i<channels20.size();++i)
+            for (size_t i=0;i<band.channels.size();++i)
                 if (mask&(1u<<i))
-                    pipelines[i].emplace(i,live_rate,split_center,first_tick,live_stats[i]);
+                    pipelines[i].emplace(i,band,live_rate,band.center,first_tick,live_stats[i]);
             started=true;
         } else {
             const int64_t end_tick=first_tick+std::llround(double(position+iq.size())*sample_rate/live_rate);
@@ -341,7 +344,7 @@ void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
         }
         last_now_ms=now;
         scratch.resize(iq.size());
-        for (size_t i=0;i<channels20.size();++i) {
+        for (size_t i=0;i<band.channels.size();++i) {
             if (!(mask&(1u<<i))) continue;
             pipelines[i]->push(seq,position,iq,scratch);
             while (pipelines[i]->queued()) spawn(i,false);
@@ -354,9 +357,9 @@ void decode_stream(unsigned mask,LiveHooks hooks,std::stop_token stop,
     receive(sink);
     check_stop();
     if (!started) throw std::runtime_error("Live stream ended without IQ");
-    for (size_t i=0;i<channels20.size();++i)
+    for (size_t i=0;i<band.channels.size();++i)
         if (pipelines[i]) pipelines[i]->finish(position);
-    for (size_t i=0;i<channels20.size();++i)
+    for (size_t i=0;i<band.channels.size();++i)
         while (pipelines[i] && pipelines[i]->queued()) spawn(i,true);
     collect(true);
 }

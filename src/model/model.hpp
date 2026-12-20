@@ -50,8 +50,9 @@ struct MultiView {
         unsigned slots=0, messages=0;
         std::deque<Message> recent;
     };
-    std::array<Activity,4> activity;
+    std::array<Activity,7> activity;
     unsigned mask=15;
+    int band=0;
     std::string selected, name, status;
     bool picking=false, pending=false, running=false, stopping=false, reading=false;
     int rate=0, channel=0, row=0;

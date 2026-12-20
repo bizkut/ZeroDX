@@ -38,7 +38,7 @@ private:
     void intelligence();
     void lab();
     void multi();
-    void channels(unsigned mask);
+    void lab_channels(unsigned mask);
     void journal();
     void hunter();
     void lookup();

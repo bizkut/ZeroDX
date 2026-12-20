@@ -1,6 +1,7 @@
 #include "controller.hpp"
 #include "core/live_multi.hpp"
 #include <algorithm>
+#include <bit>
 #include <mutex>
 #include <thread>
 
@@ -12,6 +13,7 @@ using namespace std::chrono_literals;
 struct MultiJob {
     struct Report { Channel channel; int64_t tick; Messages messages; };
     Receiver receiver;
+    int band=0;
     std::mutex mutex;
     std::vector<Report> reports;
     int64_t tick=0;
@@ -20,7 +22,8 @@ struct MultiJob {
     std::string error;
     std::jthread worker;
 
-    MultiJob(Receiver source,unsigned mask) : receiver(std::move(source)),worker([this,mask](std::stop_token stop){
+    MultiJob(Receiver source,int band_,unsigned mask) : receiver(std::move(source)),band(band_),
+        worker([this,mask](std::stop_token stop){
         LiveHooks hooks;
         hooks.stream=[this](int64_t t,int hz){
             std::lock_guard lock(mutex);
@@ -33,7 +36,7 @@ struct MultiJob {
         };
         std::string reason="Stream ended";
         bool too_slow=false;
-        try { run_multi(receiver,mask,std::move(hooks),stop); }
+        try { run_multi(receiver,multi_bands.at(band),mask,std::move(hooks),stop); }
         catch (const SlowSource& ex) { reason=ex.what(); too_slow=true; }
         catch (const std::exception& ex) { reason=ex.what(); }
         std::lock_guard lock(mutex);
@@ -47,7 +50,7 @@ void Controller::multi_start() {
     auto& v=model.multi;
     auto request=model.controls;
     request.locked=v.selected;
-    auto choices=multi_receivers(request,model.receivers);
+    auto choices=multi_receivers(request,model.receivers,multi_bands.at(v.band));
     std::erase_if(choices,[&](const Receiver& r){
         return (r.public_directory && (!remote.error.empty() || options.no_directory || Clock::now()-refreshed>=30s)) ||
                std::ranges::find(attempted,r.id)!=attempted.end();
@@ -64,7 +67,7 @@ void Controller::multi_start() {
     auto& rx=choices.front();
     attempted.push_back(rx.id);
     v.name=std::string(label(rx.source))+"  "+(rx.public_directory?rx.host:rx.name);
-    multi_job=std::make_shared<MultiJob>(std::move(rx),v.mask);
+    multi_job=std::make_shared<MultiJob>(std::move(rx),v.band,v.mask);
     v.status.clear(); v.running=true;
     v.tick=v.rate=v.row=0;
     v.activity={};
@@ -88,10 +91,13 @@ void Controller::multi_tick() {
         reports.swap(job.reports);
     }
     dirty=true;
+    const auto& channels=multi_bands.at(job.band).channels;
     for (auto& report:reports) {
         if (v.stopping) break;
         const auto& ch=report.channel;
-        const int i=int(std::ranges::find(channels20,ch.mode,&Channel::mode)-channels20.begin());
+        const auto at=std::ranges::find(channels,ch.mode,&Channel::mode);
+        if (at==channels.end()) continue;
+        const int i=int(at-channels.begin());
         auto& a=v.activity[i];
         ++a.slots;
         a.messages+=report.messages.size();
@@ -117,12 +123,19 @@ void Controller::multi_key(int c) {
     auto& v=model.multi;
     if (v.stopping) return;
     if (v.picking) {
-        if (c>='a' && c<='d') {
-            unsigned mask=v.mask^(1u<<(c-'a'));
-            if (!mask) { notify("Keep at least one channel"); return; }
+        if (c==27 || c=='k') { v.picking=false; return; }
+        if (c==13 || c==' ') {
+            const unsigned mask=v.mask^(1u<<std::clamp(v.channel,0,int(multi_channel_count)-1));
+            if (!mask) { notify("Select at least one channel"); return; }
+            if (std::popcount(mask&multi_js8_mask)>multi_js8_max) {
+                notify("One JS8 speed at a time: turn the other off first");
+                return;
+            }
             v.mask=mask; model.hint.clear();
+            return;
         }
-        if (c==27 || c==13) v.picking=false;
+        if (c=='f' || c==1001) { v.channel=(v.channel+int(multi_channel_count)-1)%int(multi_channel_count); return; }
+        if (c=='x' || c==1002) { v.channel=(v.channel+1)%int(multi_channel_count); return; }
         return;
     }
     if (v.pending) {
@@ -139,17 +152,23 @@ void Controller::multi_key(int c) {
             const int last=std::max(0,int(v.activity[v.channel].recent.size())-1);
             v.row=std::clamp(v.row-delta,0,last);
         } else if (delta || c=='c') {
-            do { v.channel=(v.channel+(delta<0?3:1))%4; } while (!(v.mask&(1u<<v.channel)));
+            do { v.channel=(v.channel+(delta<0?int(multi_channel_count)-1:1))%int(multi_channel_count); }
+            while (!(v.mask&(1u<<v.channel)));
             v.row=0;
         }
         return;
     }
     if (c==27 || c=='k') { open(Page::Home); return; }
-    if (c=='b') v.picking=true;
+    if (c=='b') { v.picking=true; model.hint.clear(); }
+    if (c=='c') {
+        v.band=(v.band+1)%int(multi_bands.size());
+        attempted.clear();
+        v.status.clear();
+    }
     if (c=='u') { v.status.clear(); refresh(true); }
     if (delta) {
         auto req=model.controls; req.locked.clear();
-        auto choices=multi_receivers(req,model.receivers);
+        auto choices=multi_receivers(req,model.receivers,multi_bands.at(v.band));
         auto it=std::ranges::find(choices,v.selected,&Receiver::id);
         const int n=int(choices.size())+1;
         int next=(int(it-choices.begin())+delta+n)%n;

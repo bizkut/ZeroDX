@@ -11,7 +11,7 @@ void Screen::lab() {
     const auto& profile = state.profile();
     const auto& out = state.output;
     if (state.choosing_channels) {
-        channels(state.input.channels);
+        lab_channels(state.input.channels);
         return;
     }
     if (state.edit != Lab::Edit::None) {
@@ -58,8 +58,8 @@ void Screen::lab() {
             }
             if (config.kind==Kind::Multi) {
                 std::string names;
-                for (size_t i=0;i<channels20.size();++i)
-                    if (state.input.channels&(1u<<i)) { names+=label(channels20[i].mode); names+=' '; }
+                for (size_t i=0;i<multi_bands[0].channels.size();++i)
+                    if (state.input.channels&(1u<<i)) { names+=label(multi_bands[0].channels[i].mode); names+=' '; }
                 text(135,63,175,names,p.good);
             } else text(165,63,140,"Single channel",p.text);
             text(9,99,304,"Rate: "+(state.input.iq_rate ? to_string(state.input.iq_rate) : "unset")+
@@ -111,16 +111,17 @@ void Screen::lab() {
     else heading(std::string(config.kind>=Kind::Navtex ? "Replay / " : "HF  /  ")+profile.label,status);
     if (out.metadata.split && !state.show_messages) {
         text(9,29,304,out.metadata.hint,p.dim,10);
-        for (size_t i=0;i<channels20.size();++i) {
+        for (size_t i=0;i<multi_bands[0].channels.size();++i) {
+            const auto& channel=multi_bands[0].channels[i];
             const auto& row=out.metadata.split->channel[i];
-            const int y=46+int(i)*25;
-            box(6,y,308,22,p.panel,3);
-            text(12,y+3,56,label(channels20[i].mode),row.slots?p.accent:p.dim);
-            text(68,y+5,76,to_string(channels20[i].dial),p.dim,10);
+            const int y=45+int(i)*14;
+            box(6,y,308,13,p.panel,2);
+            text(12,y,60,label(channel.mode),row.slots?p.accent:p.dim,10,13);
+            text(72,y,70,to_string(channel.dial),p.dim,10,13);
             if (row.slots) {
-                text(155,y+4,79,to_string(row.slots)+(row.slots==1?" slot":" slots"),p.text);
-                text(236,y+4,72,to_string(row.messages)+" msg",row.messages?p.good:p.dim);
-            } else text(236,y+4,72,"Off",p.dim);
+                text(150,y,80,to_string(row.slots)+(row.slots==1?" slot":" slots"),p.text,10,13);
+                text(236,y,72,to_string(row.messages)+" msg",row.messages?p.good:p.dim,10,13);
+            } else text(236,y,72,"Off",p.dim,10,13);
         }
         return;
     }

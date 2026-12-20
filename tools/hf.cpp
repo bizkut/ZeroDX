@@ -41,9 +41,11 @@ int hf_command(int argc, char** argv) {
             auto rest=arg;
             for (;;) {
                 const auto comma=rest.find(',');
-                auto it=std::ranges::find(channels20,rest.substr(0,comma),&Channel::name);
-                if (it==channels20.end()) throw std::invalid_argument("Expected ft8, js8, ft4 or wspr");
-                const unsigned bit=1u<<(it-channels20.begin());
+                const auto& channels=multi_bands[0].channels;
+                auto it=std::ranges::find(channels,rest.substr(0,comma),&Channel::name);
+                if (it==channels.end())
+                    throw std::invalid_argument("Expected ft8, js8, ft4, wspr, js8slow, js8fast or js8turbo");
+                const unsigned bit=1u<<(it-channels.begin());
                 if (in.channels&bit) throw std::invalid_argument("Duplicate channel");
                 in.channels|=bit;
                 if (comma==rest.npos) break;
@@ -113,9 +115,10 @@ int hf_command(int argc, char** argv) {
     if (player) player->drain();
     if (!meta.hint.empty()) std::cerr << meta.hint << '\n';
     if (meta.split) {
-        for (size_t i=0;i<channels20.size();++i) {
+        const auto& channels=multi_bands[0].channels;
+        for (size_t i=0;i<channels.size();++i) {
             const auto& channel=meta.split->channel[i];
-            if (channel.slots) std::cerr << label(channels20[i].mode) << ": " << channel.slots << " slots, "
+            if (channel.slots) std::cerr << label(channels[i].mode) << ": " << channel.slots << " slots, "
                 << channel.messages << " messages, " << channel.pcm_samples << " samples\n";
         }
     }

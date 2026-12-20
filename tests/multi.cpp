@@ -4,14 +4,17 @@
 #include <limits>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unistd.h>
 #include <vector>
@@ -61,6 +64,15 @@ void zero_file(const fs::path& path, uintmax_t bytes) {
 }
 
 void helpers() {
+    require(multi_bands.size() == 3, "expected three bands");
+    require(multi_bands[0].center == 14086000 && multi_bands[1].center == 7060000 &&
+            multi_bands[2].center == 10136000, "unexpected band centers");
+    for (const auto& band : multi_bands) {
+        require(band.channels.size() == 7, "expected seven channels per band");
+        for (const auto& channel : band.channels)
+            require(multi_detail::covers_channel(48000, band.center, channel.dial),
+                    "band channel does not fit its 48 kS/s split");
+    }
     // 100..3100 Hz USB plus 300 Hz on each side: dial-200..dial+3400.
     require(multi_detail::covers_channel(48000, 14086000, 14074000), "FT8 covered");
     require(multi_detail::covers_channel(48000, 14086000, 14078000), "JS8 covered");
@@ -187,6 +199,63 @@ void valid_recordings() {
         require(stats.worst_load <= 1.0, "tiny tail caused spurious overload");
     }
 
+    // JS8 Turbo is a six-second slot in Multi. The WO7I tone vector is
+    // independent of the modem, with JS8Call's modified Costas arrays and
+    // Turbo's 600 samples/symbol (100 ms start delay) at 12 kHz.
+    {
+        const std::string tones0 =
+            "4256130204206772122212213562364460714256130367161372263600304176452364764256130";
+        require(tones0.size() == 79, "bad JS8 tone fixture");
+        constexpr std::array<std::array<int,7>,3> sync{{
+            {0,6,2,3,5,4,1}, {1,5,0,2,3,6,4}, {2,5,0,6,4,1,3}
+        }};
+        std::array<char,79> tones{};
+        for (size_t i = 0; i < tones.size(); ++i) tones[i] = tones0[i];
+        for (int block = 0; block < 3; ++block)
+            for (int i = 0; i < 7; ++i)
+                tones[size_t(block * 36 + i)] = char('0' + sync[size_t(block)][size_t(i)]);
+        constexpr int rate = 12000;
+        constexpr int symbol = 600;
+        const size_t samples = size_t(slot_samples(Mode::JS8Turbo));
+        const double spacing = double(rate) / symbol;
+        const double hz = 637.5;
+        std::vector<uint8_t> bytes(samples * 2, 128);
+        size_t cursor = size_t(rate) / 10;
+        double phase = 0;
+        for (char tone : tones) {
+            const double step = 2 * std::numbers::pi * (hz + (tone - '0') * spacing) / rate;
+            for (int n = 0; n < symbol; ++n, ++cursor) {
+                if (cursor < samples) {
+                    const double amp = 0.75;
+                    bytes[2 * cursor] = uint8_t(std::lround(127.5 + 127.5 * amp * std::cos(phase)));
+                    bytes[2 * cursor + 1] = uint8_t(std::lround(127.5 + 127.5 * amp * std::sin(phase)));
+                }
+                phase += step;
+                if (phase > 2 * std::numbers::pi) phase -= 2 * std::numbers::pi;
+            }
+        }
+        const auto path = temp.path / "js8-turbo.cu8";
+        {
+            std::ofstream out(path, std::ios::binary);
+            require(out.write(reinterpret_cast<const char*>(bytes.data()),
+                              std::streamsize(bytes.size())).good(),
+                    "could not write JS8 Turbo fixture");
+        }
+        MultiInput input{path, rate, 14078000, 0, 1u << 6};
+        bool decoded = false;
+        const auto stats = replay_channels(input,
+            [&](const Channel& channel, int64_t tick, const Messages& messages) {
+                require(channel.mode == Mode::JS8Turbo && channel.dial == 14078000 && tick == 0,
+                        "unexpected JS8 Turbo slot");
+                for (const auto& message : messages)
+                    if (message.text.find("WO7I: ND7M HEARTBEAT SNR +11") != std::string::npos)
+                        decoded = true;
+            });
+        require(stats.channel[6].slots == 1 && stats.channel[6].pcm_samples == 72000,
+                "JS8 Turbo did not use one six-second slot");
+        require(decoded, "JS8 Turbo did not decode in Multi");
+    }
+
     // 120 s at 48 kS/s ending exactly on the WSPR slot boundary completes the
     // full 120 s slot only after UsbDemod flushes the resampler/FIR tail.
     {
@@ -223,8 +292,10 @@ void rejections() {
 
     expect_throw([&] { MultiInput in = base; in.mask = 0; replay_channels(in, {}); },
                  "empty mask");
-    expect_throw([&] { MultiInput in = base; in.mask = 0x10; replay_channels(in, {}); },
-                 "mask bit outside channels20");
+    expect_throw([&] { MultiInput in = base; in.mask = 0x80; replay_channels(in, {}); },
+                 "mask bit outside band channels");
+    expect_throw([&] { MultiInput in = base; in.band = multi_bands.size(); replay_channels(in, {}); },
+                 "band outside table");
     expect_throw([&] { MultiInput in = base; in.mask = 0x80000001u; replay_channels(in, {}); },
                  "high invalid mask bit");
     expect_throw([&] { MultiInput in = base; in.rate = 11999; replay_channels(in, {}); },

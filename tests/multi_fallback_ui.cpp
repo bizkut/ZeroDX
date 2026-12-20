@@ -15,13 +15,14 @@ int main(int, char** argv) try {
     const fs::path root = fs::path(argv[1]) / "root";
     fs::remove_all(root);
     fs::create_directories(root);
-    FakeRtlTcp slow({}), fast({});
+    FakeRtlTcp slow({}), fast({}), band({});
     slow.pace = FakeRtlTcp::rate * 2 / 5; // 96 of 240 kS/s
     auto profile = [](const char* name, int port) {
         return std::string(R"({"source":"rtl_tcp","name":")") + name + R"(","host":"127.0.0.1","port":)" +
                std::to_string(port) + R"(,"low":100000,"high":1766000000,"rate":240000,"hf_verified":true})";
     };
-    std::ofstream(root / "receivers.json") << "[" << profile("Slow", slow.port) << "," << profile("Fast", fast.port) << "]";
+    std::ofstream(root / "receivers.json") << "[" << profile("Slow", slow.port) << "," << profile("Fast", fast.port)
+                                            << "," << profile("Band", band.port) << "]";
     Display display;
     Controller vm({.root = root, .no_usb = true, .no_directory = true});
     Screen screen(vm);
@@ -58,6 +59,24 @@ int main(int, char** argv) try {
           "chosen slow receiver did not report it is too slow");
     check(v.name.ends_with("Slow") && fast.connections == 1, "a chosen receiver was silently replaced");
     std::cout << "Multi: slow receiver left automatically, chosen one reported (" << v.status << ")\n";
+    // Band key cycles 20 m -> 40 m -> 30 m -> 20 m on the setup page, and a
+    // 40 m start tunes the receiver to the 40 m split center. The chosen
+    // receiver stays on the slow profile; cycle Source to the Band receiver.
+    keys("6");
+    check(v.band == 1, "band key did not select 40 m");
+    keys("6");
+    check(v.band == 2, "band key did not select 30 m");
+    keys("6");
+    check(v.band == 0, "band key did not cycle back to 20 m");
+    for (int i = 0; i < 4 && !v.selected.ends_with(std::to_string(band.port)); ++i) keys("x");
+    check(v.selected.ends_with(std::to_string(band.port)), "could not choose the band receiver");
+    keys("6");
+    check(v.band == 1, "band key did not select 40 m again");
+    keys("7");
+    until([&] { return v.running && band.last_center != 0; }, "40 m Multi did not tune the receiver");
+    check(band.last_center == 7060000, "40 m Multi did not tune the 40 m split center");
+    keys("k");
+    until([&] { return !v.running; }, "40 m Multi did not stop");
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -44,8 +44,23 @@ int main(int argc,char** argv) try {
     };
     shot("home");keys("u4");
     check(m.page==Page::Multi && v.selected=="bench","source compatibility");shot("source");
-    keys("454567");check(v.mask==8 && v.selected.empty(),"must retain at least one channel");
-    keys("4");shot("modes");keys("568");check(v.mask==15 && !v.picking,"channel toggles");
+    keys("45");check(v.picking && v.selected.empty(),"Modes did not open the picker");
+    keys("6565656");check(v.mask==8,"must retain at least one channel");
+    keys("555565656");shot("modes");keys("8");
+    check(v.mask==15 && !v.picking,"channel toggles");
+    // One JS8 channel at a time: JS8 Slow is refused while JS8 Normal is on;
+    // with Normal off it is accepted (row 1 JS8, row 4 JS8 Slow).
+    keys("5");check(v.picking,"picker");
+    while (v.channel!=4) keys("5");
+    keys("6");check(v.mask==15 && m.hint.starts_with("One JS8 speed"),"a second JS8 channel was allowed");
+    while (v.channel!=1) keys("4");
+    keys("6");check(v.mask==13,"JS8 Normal did not turn off");
+    while (v.channel!=4) keys("5");
+    keys("6");check(v.mask==(13u|16u),"JS8 Slow alone was refused");
+    while (v.channel!=4) keys("5");
+    keys("6");
+    while (v.channel!=1) keys("4");
+    keys("6");keys("8");check(v.mask==15 && !v.picking,"default channels not restored");
     keys("78");vm.tick();check(!v.pending && !v.running,"cancelled startup connected");
     keys("7");until([&]{return v.rate==48000;});
     check(v.running && !m.search.active(),"unexpected parallel single-mode session");

@@ -62,12 +62,12 @@ inline SoftKeys softkeys(const Model& m) {
     }
     case Page::Multi: {
         const auto& live=m.multi;
-        if (live.picking) return {{{"FT8",'a'},{"JS8",'b'},{"FT4",'c'},{"WSPR",'d'},{"Done",27}}};
+        if (live.picking) return {{prev,next,{"Toggle",13},{},{"Done",27}}};
         if (live.stopping) return {{{"Theme",'t'},{},{},{},{}}};
         if (live.pending) return {{{"Theme",'t'},{},{},{},{"Cancel",27}}};
         if (live.reading) return {{{"Older",'f'},{"Newer",'x'},{"Mode",'c'},{"Theme",'t'},back}};
         if (live.running) return {{prev,next,{"Read",13},{"Theme",'t'},{"Stop",'k'}}};
-        return {{{"Source",'x'},{"Modes",'b'},{"Update",'u'},{"Start",13},back}};
+        return {{{"Source",'x'},{"Modes",'b'},{"Band",'c'},{"Start",13},back}};
     }
     case Page::Lab: {
         if (m.lab.edit!=Lab::Edit::None) return {};

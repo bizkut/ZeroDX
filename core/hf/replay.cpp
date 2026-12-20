@@ -73,7 +73,7 @@ void replay(const Input& input, Metadata& meta, Sink sink, std::stop_token stop,
         if (input.path.extension()!=".cu8" || !input.start_ms || input.config.reverse || input.config.tone)
             throw std::invalid_argument("20 m split needs CU8, rate, center and first-sample UTC ms");
         meta={input.path.filename().string(),input.config.dial,true,false,*input.start_ms*12,{}};
-        const MultiInput capture{input.path,input.iq_rate,meta.dial,*input.start_ms,input.channels};
+        const MultiInput capture{input.path,input.iq_rate,meta.dial,*input.start_ms,input.channels,0};
         auto stats=replay_channels(capture,[&](const Channel& channel,int64_t tick,const Messages& results) {
             if (!sink.report || results.empty()) return;
             for (const auto& msg:results) {

@@ -5,6 +5,7 @@
 #include "core/rtl_usb.hpp"
 #include "core/spy.hpp"
 
+#include <bit>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -20,21 +21,30 @@ namespace zdx {
 namespace {
 constexpr int min_bandwidth = 40000;
 constexpr int min_session = 250;
-constexpr int64_t required_low = channels20.front().dial - 200;
-constexpr int64_t required_high = channels20.back().dial + 3400;
 
 bool rtl_source(Source source) {
     return source == Source::Usb || source == Source::RtlTcp;
 }
 
-bool verified_coverage(const Receiver& receiver) {
+std::pair<int64_t,int64_t> required_span(const MultiBand& band) {
+    int64_t low = std::numeric_limits<int64_t>::max();
+    int64_t high = std::numeric_limits<int64_t>::min();
+    for (const auto& channel : band.channels) {
+        low = std::min<int64_t>(low, channel.dial - 200);
+        high = std::max<int64_t>(high, channel.dial + 3400);
+    }
+    return {low, high};
+}
+
+bool verified_coverage(const Receiver& receiver, const MultiBand& band) {
+    const auto [required_low, required_high] = required_span(band);
     if (!receiver.hf_verified || receiver.low > required_low || receiver.high < required_high)
         return false;
     if (rtl_source(receiver.source)) {
         const int64_t rate = receiver.rtl.rate;
         if (rate < split_rate || rate > std::numeric_limits<int>::max()) return false;
-        for (const auto& channel : channels20)
-            if (!multi_detail::covers_channel(static_cast<int>(rate), split_center, channel.dial))
+        for (const auto& channel : band.channels)
+            if (!multi_detail::covers_channel(static_cast<int>(rate), band.center, channel.dial))
                 return false;
     } else if (receiver.source == Source::Spy) {
         // A directory limit must be known to be enough; a saved manual profile
@@ -52,7 +62,7 @@ bool public_capable(const Receiver& receiver) {
            receiver.bandwidth >= min_bandwidth;
 }
 
-bool eligible(const Receiver& receiver, const Request& request) {
+bool eligible(const Receiver& receiver, const Request& request, const MultiBand& band) {
     if (!receiver.available) return false;
     if (receiver.source != Source::Spy && !rtl_source(receiver.source)) return false;
     if (!request.locked.empty() && request.locked != receiver.id) return false;
@@ -60,10 +70,12 @@ bool eligible(const Receiver& receiver, const Request& request) {
     if (request.policy == Policy::LocalOnly && receiver.source != Source::Usb) return false;
     if (request.policy == Policy::RemoteOnly && receiver.source == Source::Usb) return false;
     if (receiver.session_seconds > 0 && receiver.session_seconds < min_session) return false;
-    return public_capable(receiver) && verified_coverage(receiver);
+    return public_capable(receiver) && verified_coverage(receiver, band);
 }
 
-void validate_run(const Receiver& receiver) {
+void validate_run(const Receiver& receiver, const MultiBand& band, unsigned mask) {
+    if (std::popcount(mask & multi_js8_mask) > multi_js8_max)
+        throw std::invalid_argument("One JS8 speed at a time in Multi");
     if (receiver.source != Source::Spy && !rtl_source(receiver.source))
         throw std::invalid_argument("Multi live needs SpyServer, RTL USB or rtl_tcp");
     if (!receiver.available) throw std::runtime_error("Receiver unavailable");
@@ -74,15 +86,17 @@ void validate_run(const Receiver& receiver) {
         if (receiver.bandwidth < min_bandwidth)
             throw std::runtime_error("Public receiver bandwidth below 40 kHz");
     }
-    if (!verified_coverage(receiver)) throw std::runtime_error("Receiver does not cover the 20 m split");
+    if (!verified_coverage(receiver, band))
+        throw std::runtime_error(std::string("Receiver does not cover the ") + band.name + " split");
 }
 } // namespace
 
-std::vector<Receiver> multi_receivers(const Request& request, const std::vector<Receiver>& receivers) {
+std::vector<Receiver> multi_receivers(const Request& request, const std::vector<Receiver>& receivers,
+                                      const MultiBand& band) {
     std::vector<Receiver> out;
     out.reserve(receivers.size());
     for (const auto& receiver : receivers)
-        if (eligible(receiver, request)) out.push_back(receiver);
+        if (eligible(receiver, request, band)) out.push_back(receiver);
     std::stable_sort(out.begin(), out.end(), [&](const Receiver& a, const Receiver& b) {
         if (request.policy == Policy::PreferLocal) {
             const bool local_a = a.source == Source::Usb, local_b = b.source == Source::Usb;
@@ -96,8 +110,9 @@ std::vector<Receiver> multi_receivers(const Request& request, const std::vector<
     return out;
 }
 
-void run_multi(const Receiver& receiver, unsigned mask, LiveHooks hooks, std::stop_token stop) {
-    validate_run(receiver);
+void run_multi(const Receiver& receiver, const MultiBand& band, unsigned mask, LiveHooks hooks,
+               std::stop_token stop) {
+    validate_run(receiver, band, mask);
     if (stop.stop_requested()) return;
 
     std::stop_source cancel;
@@ -126,15 +141,16 @@ void run_multi(const Receiver& receiver, unsigned mask, LiveHooks hooks, std::st
             return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
         };
-        decode_stream(mask, std::move(hooks), token, [&](IqSink sink) {
+        decode_stream(band, mask, std::move(hooks), token, [&](IqSink sink) {
             TcpStopScope tcp_stop(token, receiver.public_directory);
             const auto port = [&](int default_port) { return receiver.port ? receiver.port : default_port; };
             if (receiver.source == Source::Spy) {
-                receive_spy(receiver.host, port(5555), split_center, std::move(sink), split_rate, receiver.public_directory);
+                receive_spy(receiver.host, port(5555), band.center, std::move(sink), split_rate,
+                            receiver.public_directory);
                 return;
             }
             auto rtl = receiver.rtl;
-            const int64_t tuned = int64_t(split_center) + receiver.offset;
+            const int64_t tuned = int64_t(band.center) + receiver.offset;
             if (tuned <= 0 || tuned > std::numeric_limits<uint32_t>::max())
                 throw std::invalid_argument("RTL tuner frequency out of range");
             rtl.center_hz = static_cast<uint32_t>(tuned);

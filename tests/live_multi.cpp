@@ -4,12 +4,15 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -37,6 +40,9 @@ size_t channel_index(Mode mode) {
     case Mode::JS8: return 1;
     case Mode::FT4: return 2;
     case Mode::WSPR: return 3;
+    case Mode::JS8Slow: return 4;
+    case Mode::JS8Fast: return 5;
+    case Mode::JS8Turbo: return 6;
     default: break;
     }
     throw std::runtime_error("unexpected channel mode");
@@ -130,7 +136,7 @@ void full_four_channels(const std::vector<uint8_t>& data) {
             }
         }
     };
-    decode_stream(0xFu, hooks, {}, receive, [&] { return sim_ms; });
+    decode_stream(multi_bands[0], 0xFu, hooks, {}, receive, [&] { return sim_ms; });
 
     require(stream_rate == split_rate && !stream_ticks.empty(), "no stream callback");
     // 120 s at no more than 4 reports/s plus the initial report.
@@ -186,20 +192,90 @@ void short_ft4(const std::vector<uint8_t>& data) {
         for (const auto& message : messages)
             if (message.text.find("CQ K1ABC FN42") != std::string::npos) decoded = true;
     };
-    decode_stream(1u << 2, hooks, {}, receive, [&] { return sim_ms; });
+    decode_stream(multi_bands[0], 1u << 2, hooks, {}, receive, [&] { return sim_ms; });
     require(decoded, "short FT4 did not decode at EOF flush");
 }
 
+void band_40m(const std::vector<uint8_t>& data) {
+    const auto& band = multi_bands[1];
+    require(std::string_view(band.name) == "40 m" && band.center == 7060000,
+            "expected the 40 m band geometry");
+    constexpr int rate = 48000;
+    // Shifting the 20 m capture by +26 kHz moves its FT8 and JS8 offsets
+    // (-12 and -8 kHz) onto the 40 m dials (+14 and +18 kHz around 7.06 MHz).
+    constexpr double shift = 26000;
+    const size_t total_bytes = std::min(data.size(), size_t(20) * rate * 2);
+    const size_t total_samples = total_bytes / 2;
+    struct Row { Mode mode; int dial; int64_t tick; Messages messages; };
+    std::vector<Row> rows;
+    bool in_callback = false;
+    int stream_rate = 0;
+    LiveHooks hooks;
+    hooks.stream = [&](int64_t, int hz) {
+        require(!in_callback, "40 m callbacks were not serialized");
+        in_callback = true;
+        stream_rate = hz;
+        in_callback = false;
+    };
+    hooks.decoded = [&](const Channel& channel, int64_t tick, const Messages& messages) {
+        require(!in_callback, "40 m callbacks were not serialized");
+        in_callback = true;
+        rows.push_back({channel.mode, channel.dial, tick, messages});
+        in_callback = false;
+    };
+    int64_t sim_ms = 10, emitted = 0;
+    auto receive = [&](IqSink sink) {
+        const double angle_step = 2 * std::numbers::pi * shift / rate;
+        const std::complex<double> step(std::cos(angle_step), std::sin(angle_step));
+        std::vector<IQ> block;
+        uint32_t seq = 0;
+        size_t pos = 0;
+        auto push = [&](size_t n) {
+            block.resize(n);
+            const double start = std::fmod(angle_step * double(emitted), 2 * std::numbers::pi);
+            std::complex<double> lo(std::cos(start), std::sin(start));
+            for (size_t i = 0; i < n; ++i, ++pos) {
+                const float re = (float(data[2 * pos]) - 127.5f) / 128;
+                const float im = (float(data[2 * pos + 1]) - 127.5f) / 128;
+                block[i] = IQ(re, im) * IQ(lo);
+                lo *= step;
+            }
+            emitted += int64_t(n);
+            sim_ms = 10 + (emitted - 480) * 1000 / rate;
+            require(sink(seq++, double(rate), block), "40 m stream feed rejected");
+        };
+        // The 480-sample first block anchors the stream clock to UTC tick 0.
+        push(480);
+        while (pos < total_samples) push(std::min<size_t>(8192, total_samples - pos));
+    };
+    decode_stream(band, (1u << 0) | (1u << 1), hooks, {}, receive, [&] { return sim_ms; });
+    require(stream_rate == split_rate, "40 m stream callback reported wrong rate");
+    auto check = [&](Mode mode, int dial, const char* text, float low, float high) {
+        bool found = false;
+        for (const auto& row : rows) {
+            if (row.mode != mode || row.tick != 0 || row.dial != dial) continue;
+            for (const auto& message : row.messages)
+                if (message.text.find(text) != std::string::npos &&
+                    message.hz >= low && message.hz <= high)
+                    found = true;
+        }
+        require(found, "missing 40 m known-answer decode on its band dial");
+    };
+    check(Mode::FT8, 7074000, "GJ0KYZ RK9AX MO05", 1200, 1300);
+    check(Mode::JS8, 7078000, "WO7I: ND7M HEARTBEAT SNR +11", 600, 700);
+}
+
 void rejections() {
+    const auto& band = multi_bands[0];
     expect_throw([&] {
-        decode_stream(0, {}, {}, [](IqSink) {}, [] { return int64_t(10); });
+        decode_stream(band, 0, {}, {}, [](IqSink) {}, [] { return int64_t(10); });
     }, "empty mask");
     expect_throw([&] {
-        decode_stream(0x10, {}, {}, [](IqSink) {}, [] { return int64_t(10); });
+        decode_stream(band, 0x80, {}, {}, [](IqSink) {}, [] { return int64_t(10); });
     }, "mask outside channels");
     bool touched = false;
     expect_throw([&] {
-        decode_stream(1u << 2, {}, {}, [&](IqSink sink) {
+        decode_stream(band, 1u << 2, {}, {}, [&](IqSink sink) {
             touched = true;
             std::vector<IQ> block(480);
             require(sink(0, 48000, block), "first packet");
@@ -208,20 +284,20 @@ void rejections() {
     }, "sequence gap");
     require(touched, "gap test never reached receiver");
     expect_throw([&] {
-        decode_stream(1u << 2, {}, {}, [](IqSink sink) {
+        decode_stream(band, 1u << 2, {}, {}, [](IqSink sink) {
             std::vector<IQ> block(480);
             sink(0, 48000.5, block);
         }, [] { return int64_t(10); });
     }, "fractional IQ rate");
     expect_throw([&] {
-        decode_stream(1u << 2, {}, {}, [](IqSink sink) {
+        decode_stream(band, 1u << 2, {}, {}, [](IqSink sink) {
             std::vector<IQ> block(480);
             sink(0, 24000, block);
         }, [] { return int64_t(10); });
     }, "IQ rate below 48 kS/s");
     int64_t now = 10;
     expect_throw([&] {
-        decode_stream(1u << 2, {}, {}, [&](IqSink sink) {
+        decode_stream(band, 1u << 2, {}, {}, [&](IqSink sink) {
             std::vector<IQ> block(480);
             require(sink(0, 48000, block), "first packet");
             now = 6010;
@@ -234,7 +310,7 @@ void rejections() {
         int64_t clock = 0;
         std::string why;
         try {
-            decode_stream(1u, {}, {}, [&](IqSink sink) {
+            decode_stream(band, 1u, {}, {}, [&](IqSink sink) {
                 std::vector<IQ> block(4800); // 100 ms of samples every 222 ms
                 for (uint32_t seq = 0; seq < 100; ++seq) {
                     clock += 222;
@@ -248,7 +324,7 @@ void rejections() {
         require(clock < 5000, "slow source not stopped within seconds");
     }
     expect_throw([&] {
-        decode_stream(1u << 2, {}, {}, [&](IqSink sink) {
+        decode_stream(band, 1u << 2, {}, {}, [&](IqSink sink) {
             std::vector<IQ> block(480);
             require(sink(0, 48000, block), "first packet");
             sink(1, 96000, block);
@@ -257,12 +333,13 @@ void rejections() {
 }
 
 void cancellation(const std::vector<uint8_t>& data) {
+    const auto& band = multi_bands[0];
     {
         std::stop_source source;
         source.request_stop();
         bool received = false;
         expect_throw([&] {
-            decode_stream(1u << 2, {}, source.get_token(), [&](IqSink) { received = true; },
+            decode_stream(band, 1u << 2, {}, source.get_token(), [&](IqSink) { received = true; },
                           [] { return int64_t(10); });
         }, "pre-cancelled stream");
         require(!received, "pre-cancelled stream called receiver");
@@ -270,7 +347,7 @@ void cancellation(const std::vector<uint8_t>& data) {
     {
         std::stop_source source;
         expect_throw([&] {
-            decode_stream(1u << 2, {}, source.get_token(), [&](IqSink sink) {
+            decode_stream(band, 1u << 2, {}, source.get_token(), [&](IqSink sink) {
                 std::vector<IQ> block(480);
                 require(sink(0, 48000, block), "first packet");
                 source.request_stop();
@@ -303,7 +380,7 @@ void cancellation(const std::vector<uint8_t>& data) {
             source.request_stop();
         };
         expect_throw([&] {
-            decode_stream(1u << 2, hooks, source.get_token(), receive, [&] { return sim_ms; });
+            decode_stream(band, 1u << 2, hooks, source.get_token(), receive, [&] { return sim_ms; });
         }, "decoded callback cancellation");
         require(decoded, "cancellation callback never ran");
     }
@@ -318,6 +395,7 @@ int main(int argc, char** argv) try {
     }
     const auto data = read_file(argv[1]);
     full_four_channels(data);
+    band_40m(data);
     short_ft4(data);
     rejections();
     cancellation(data);
