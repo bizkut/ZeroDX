@@ -163,6 +163,22 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
         retried = true;
         return start(now);
     }
+    // Unlocked: like Listen, go on with another receiver rather than end on
+    // one whose owner refuses apps: an untried one first, else one tried
+    // earlier in this search (it may only have been quiet).
+    if (refused && request.locked.empty() && status != Status::Replay) {
+        const auto bad = current()->receiver.id;
+        std::vector<Candidate> rest(trials.begin() + index + 1, trials.end());
+        rest.insert(rest.end(), trials.begin(), trials.begin() + index);
+        std::erase_if(rest, [&](const Candidate& pair) { return pair.receiver.id == bad; });
+        if (!rest.empty()) {
+            trials = std::move(rest);
+            index = 0;
+            retried = false;
+            retry_at = {};
+            return start(now);
+        }
+    }
     // Locked on a receiver that has streamed: keep reconnecting, waiting 5,
     // 10, 20, 40 then 60 s, until the server's published session limit
     // (counted from the first connection) or K. A receiver that never

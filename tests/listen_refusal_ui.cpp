@@ -15,10 +15,12 @@ int main(int argc, char** argv) try {
     Controller vm({.root = argv[1], .no_usb = true, .no_directory = true});
     Screen screen(vm);
     if (argc == 3) {
-        // Digital search (FT8 from D) where the other receiver is unreachable:
-        // the refusal ends the first search. Ranking excludes a failed receiver
-        // for 60 s (core/ranking.cpp cooldown); after that, only the session's
-        // refusal list keeps a new start from trying the refusing one again.
+        // Digital search (FT8 from D). "digital-move": both receivers reachable;
+        // the search, quiet on the good one, tries the refusing one and goes back.
+        // "digital": the other receiver is unreachable, so the first search ends.
+        // Ranking excludes a failed receiver for 60 s (core/ranking.cpp
+        // cooldown); after that, only the session's refusal list keeps a new
+        // start from trying the refusing one again.
         const auto& s = vm.model.search;
         auto fail = [&](const char* why) { throw std::runtime_error(std::string(why) + ": " + s.note); };
         auto until = [&](auto predicate, const char* why, std::chrono::seconds limit = 20s) {
@@ -37,9 +39,12 @@ int main(int argc, char** argv) try {
             for (char c : std::string_view("14074000\r")) vm.key(c);
         };
         dial();
-        until([&] { return on("kiwi-refuse"); }, "the search did not start on the refusing receiver");
-        until([&] { return s.status == Status::Failed && s.note.find("refuses app connections") != std::string::npos; },
-              "the refusal did not end the search with its reason");
+        until([&] { return on("kiwi-refuse"); }, "the search did not reach the refusing receiver", 40s);
+        if (std::string_view(argv[2]) == "digital-move") {
+            until([&] { return on("kiwi-good"); }, "the search did not move on from the refusing receiver");
+            return 0;
+        }
+        until([&] { return s.status == Status::Failed; }, "the first search did not end");
         const auto cooled = std::chrono::steady_clock::now() + 62s;
         until([&] { return std::chrono::steady_clock::now() >= cooled; }, "cooldown wait", 70s);
         dial();

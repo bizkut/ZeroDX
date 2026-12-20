@@ -77,6 +77,21 @@ int main() {
     s.stream(s.generation,false,false);
     check(s.failed(s.generation,std::string(zdx::owner_refused)+" (owner setting)",now+10s)==Action::Stop &&
           s.status==Status::Failed && !s.active(), "reconnected to a receiver that refuses apps");
+    // Unlocked, a refusal moves on: to the next receiver, or back to one tried
+    // earlier when the refusing one was the last.
+    const std::string refusal = std::string(zdx::owner_refused) + " (owner setting)";
+    s.begin({},{list[0],list[1]},now);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,refusal,now+10s)==Action::Start && s.current()->receiver.id==b.id &&
+          s.status==Status::Connecting, "unlocked search did not move on from a refusing receiver");
+    s.begin({},{list[0],list[1]},now);
+    s.next(now+1s);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,refusal,now+10s)==Action::Start && s.current()->receiver.id==a.id,
+          "unlocked search ended on a refusing last receiver instead of going back");
+    s.begin({},{list[0],list[2]},now);
+    check(s.failed(s.generation,refusal,now+1s)==Action::Stop && s.status==Status::Failed,
+          "a refusal moved on to the same receiver on another band");
     // A published limit counts from the first connection: reconnects never extend it.
     auto limited = a;
     limited.session_seconds = 60;

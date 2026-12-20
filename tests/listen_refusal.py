@@ -102,6 +102,18 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as refusing, socket.s
     # refusing receiver). Chosen: refusing once more, good untouched.
     assert counts['refuse'][0] == 2 and counts['good'][0] == 2, counts
 
+    # Digital search in a new session, both reachable: the refusing receiver is
+    # tried once and the search goes on with the good one.
+    # Own root: the Listen run's history would cool the refusing receiver down.
+    move = root / 'move'
+    move.mkdir()
+    (move / 'receivers.json').write_text(json.dumps(receivers))
+    counts['refuse'][0] = 0
+    result = subprocess.run([app, str(move), 'digital-move'], env={**os.environ, 'ZERODX_KIWI_PASSWORD': ''},
+                            timeout=120)
+    assert result.returncode == 0, result.returncode
+    assert counts['refuse'][0] == 1, counts
+
     # Digital search in a new session whose other receiver is unreachable: the
     # refusing receiver is connected once only, across two starts.
     digital = root / 'digital'
