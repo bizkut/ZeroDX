@@ -20,7 +20,7 @@ std::string refused(const std::string& host, std::string_view location) {
 // GPS time of an IQ packet's first sample (kiwi_gps_utc_ns).
 void gps_time() {
     constexpr int64_t s = 1'000'000'000;
-    // Captured from jk1lot on 2026-12-21: age 2, 51020.805814998 s into the
+    // Captured from jk1lot on 2026-12-20: age 2, 51020.805814998 s into the
     // GPS week, 512 samples, received at Unix 1797775802.968770 (Mac on NTP).
     const int64_t arrival = 1'797'775'802'968'770'000;
     const auto first = kiwi_gps_utc_ns(2, 51020, 805814998, 512, 12000, arrival);
