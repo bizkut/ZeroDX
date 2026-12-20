@@ -266,8 +266,10 @@ void wfm() {
 }
 
 void tuning_rules() {
-    require(demods_at(7100000) == std::vector{Demod::AM, Demod::USB, Demod::LSB, Demod::SAM}, "HF modes");
-    require(demods_at(27185000) == std::vector{Demod::AM, Demod::USB, Demod::LSB, Demod::SAM, Demod::NFM}, "CB modes");
+    require(demods_at(7100000) == std::vector{Demod::AM, Demod::USB, Demod::LSB, Demod::SAM, Demod::SAMU, Demod::SAML},
+            "HF modes");
+    require(demods_at(27185000) == std::vector{Demod::AM, Demod::USB, Demod::LSB, Demod::SAM, Demod::SAMU, Demod::SAML,
+                                              Demod::NFM}, "CB modes");
     require(demods_at(98000000) == std::vector{Demod::NFM, Demod::WFM}, "FM broadcast modes");
     require(demods_at(121500000) == std::vector{Demod::AM}, "airband modes");
     require(demods_at(446006250) == std::vector{Demod::NFM}, "UHF modes");

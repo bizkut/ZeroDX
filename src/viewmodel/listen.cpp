@@ -18,7 +18,7 @@ std::optional<ListenView::Preset> recall_preset(const std::string& value) {
     int mode;
     if (!(input>>p.band>>p.step>>mode>>p.tuning.dial>>p.tuning.cut) || p.band<0 ||
         p.band>=int(listen_bands().size()) || p.step<0 || p.step>=int(ListenView::steps.size()) ||
-        mode<0 || mode>int(Demod::SAM)) return {};
+        mode<0 || mode>int(Demod::SAML)) return {};
     p.tuning.demod=Demod(mode);
     if (!p.tuning.valid()) return {};
     return p;

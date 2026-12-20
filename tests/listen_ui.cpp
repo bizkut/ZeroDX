@@ -79,6 +79,11 @@ int main(int argc,char** argv) try {
         keys("vvv");check(tune.demod==Demod::SAM && tune.cut==4000,"V did not reach SAM");
         keys("7");until([&]{return v.state==State::Live && v.carrier;});
         listen(900,1800);shot("sam");
+        // SAM-U on the same AM signal: the 900 Hz tone is on both sides.
+        keys("8");check(v.state==State::Setup,"stop");
+        keys("v");check(tune.demod==Demod::SAMU && tune.cut==4000,"V did not reach SAM-U");
+        keys("7");until([&]{return v.state==State::Live && v.carrier;});
+        listen(900,1800);shot("sam-u");
         keys("88");check(m.page==Page::Home,"stop");return 0;
     }
     keys("r");until([&]{return m.hint.starts_with("Saved ");});

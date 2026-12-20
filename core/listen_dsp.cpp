@@ -113,12 +113,13 @@ struct CarrierPll {
     const double proportional = 2 * 0.707 * wn, integral = wn * wn;
     const double max_freq = 2 * pi * 300 / sample_rate;
     const double track = smoothing(0.01), average = smoothing(0.2);
-    double phase = 0, freq = 0, carrier_i = 0, carrier_q = 0, quality = 0;
+    double phase = 0, freq = 0, carrier_i = 0, carrier_q = 0, quality = 0, q = 0;
     bool locked = false;
-    // Returns the in-phase arm.
+    // Returns the in-phase arm; q keeps the quadrature arm.
     double run(double re, double im) {
         const double c = std::cos(phase), s = std::sin(phase);
-        const double i = re * c + im * s, q = im * c - re * s;
+        const double i = re * c + im * s;
+        q = im * c - re * s;
         carrier_i += (i - carrier_i) * track;
         carrier_q += (q - carrier_q) * track;
         const double magnitude = std::max(std::hypot(carrier_i, carrier_q), 1e-12);
@@ -129,7 +130,7 @@ struct CarrierPll {
         locked = locked ? quality > 0.5 : quality > 0.8;
         return i;
     }
-    void reset() { phase = freq = carrier_i = carrier_q = quality = 0; locked = false; }
+    void reset() { phase = freq = carrier_i = carrier_q = quality = q = 0; locked = false; }
 };
 
 } // namespace
@@ -138,13 +139,21 @@ struct ListenDemod::State final : detail::IqChannel {
     State(Tuning t, UsbDemod::Sink output, ListenStatus status)
         : IqChannel(std::move(output)), demod(t.demod), status(std::move(status)),
           taps(bandpass(t.demod==Demod::USB?t.low():-t.cut,
-                        t.demod==Demod::LSB?-t.low():t.cut)) {
+                        t.demod==Demod::LSB?-t.low():t.cut)),
+          side(bandpass(t.demod==Demod::SAML?-t.cut:t.low(), t.demod==Demod::SAML?-t.low():t.cut)) {
         highpass.init(t.low());
     }
 
     const Demod demod;
     const ListenStatus status;
     const Taps taps;
+    // SAM-U/SAM-L: after the PLL the carrier sits at 0 Hz, so a complex
+    // filter on the derotated signal keeps one sideband and rejects
+    // interference on the other (10 ms more delay). Twice its real part is
+    // the audio at the level of both sidebands together.
+    const Taps side;
+    std::array<IQ,2*std::tuple_size_v<Taps>> derotated{};
+    size_t position=0;
     HighPass highpass;
     HangAgc hang_agc;
     CarrierAgc carrier_agc;
@@ -156,6 +165,8 @@ struct ListenDemod::State final : detail::IqChannel {
         hang_agc.reset();
         carrier_agc.reset();
         pll.reset();
+        derotated.fill({});
+        position=0;
     }
 
     void detect(const IQ* samples,std::span<int16_t> output) override {
@@ -172,16 +183,25 @@ struct ListenDemod::State final : detail::IqChannel {
                 }
                 const double envelope=std::hypot(re,im);
                 double detected=envelope;
-                if (demod==Demod::SAM) {
+                if (synchronous(demod)) {
                     const double in_phase=pll.run(re,im);
-                    if (pll.locked) detected=in_phase;
+                    double audio=in_phase;
+                    if (demod!=Demod::SAM) {
+                        // Mirror each sample so the newest window is contiguous.
+                        constexpr size_t n=std::tuple_size_v<Taps>;
+                        const IQ z(static_cast<float>(in_phase),static_cast<float>(pll.q));
+                        derotated[position]=derotated[position+n]=z;
+                        position=(position+1)%n;
+                        audio=2*sideband(derotated.data()+position,side);
+                    }
+                    if (pll.locked) detected=audio;
                 }
                 value=carrier_agc.run(highpass.run(detected),envelope);
             }
             ++samples;
             pcm=static_cast<int16_t>(std::lround(32767*value));
         }
-        if (demod==Demod::SAM && status && reported!=pll.locked) {
+        if (synchronous(demod) && status && reported!=pll.locked) {
             reported=pll.locked;
             status(pll.locked?"LK:1":"LK:0");
         }
@@ -466,7 +486,7 @@ std::optional<std::pair<int,int>> demod_range(Demod demod,int dial) {
     };
     switch (demod) {
     case Demod::AM: if (auto r=in(100000,30000000)) return r; return in(118000000,137000000);
-    case Demod::USB: case Demod::LSB: case Demod::SAM: return in(100000,30000000);
+    case Demod::USB: case Demod::LSB: case Demod::SAM: case Demod::SAMU: case Demod::SAML: return in(100000,30000000);
     // The civil airband is AM only.
     case Demod::NFM: if (auto r=in(25000000,117999999)) return r; return in(137000001,1000000000);
     case Demod::WFM: return in(64000000,108000000);
@@ -483,7 +503,7 @@ std::vector<Demod> demods_at(int dial) {
 std::span<const int> Tuning::cuts() const {
     static constexpr int am[]{2500,3200,4000},sideband[]{2000,2400,3000},nfm[]{11000,16000},wfm[]{200000};
     switch (demod) {
-    case Demod::AM: case Demod::SAM: return am;
+    case Demod::AM: case Demod::SAM: case Demod::SAMU: case Demod::SAML: return am;
     case Demod::NFM: return nfm;
     case Demod::WFM: return wfm;
     default: return sideband;
@@ -492,7 +512,7 @@ std::span<const int> Tuning::cuts() const {
 
 int default_cut(Demod demod) {
     switch (demod) {
-    case Demod::AM: case Demod::SAM: return 4000;
+    case Demod::AM: case Demod::SAM: case Demod::SAMU: case Demod::SAML: return 4000;
     case Demod::NFM: return 16000;
     case Demod::WFM: return 200000;
     default: return 2400;

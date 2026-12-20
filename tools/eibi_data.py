@@ -16,7 +16,9 @@ Output, one tab-separated row per broadcast, times UTC:
 The station text is "<name> [<ITU country>], <language>", e.g.
 "Radio Nikkei 1 [J], Japanese": the country helps judge whether a match is
 plausible at the receiver (EiBi covers medium wave only in part, so a distant
-listing can share a local station's channel).
+listing can share a local station's channel). It is at most 34 characters,
+shortening the name first, so "Likely: " and the whole text fit the Listen
+line on the Cardputer (which clips, measured at about 43 characters).
 
 Days are YYYY-MM-DD. Rows marked inactive (persistence 8) or only for the other
 season are dropped, as are entries whose days are not a weekday pattern (for
@@ -31,6 +33,7 @@ BASE = 'http://www.eibispace.de/dx/'
 OUT = pathlib.Path(__file__).resolve().parent.parent / 'assets' / 'eibi.tsv'
 DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 EVERY_DAY = {'', 'irr', 'tent', 'test', 'LSB', 'USB'}
+LIMIT = 34
 MONTHS = {m: i + 1 for i, m in enumerate(
     ['January', 'February', 'March', 'April', 'May', 'June', 'July',
      'August', 'September', 'October', 'November', 'December'])}
@@ -145,13 +148,11 @@ def main():
                 a, b = ddmm(r[9], first, last), ddmm(r[10], first, last)
                 if a and b and a <= b:
                     start_day, stop_day = a, b + datetime.timedelta(days=1)
-        station = ascii(r[4], 23)
+        name = ascii(r[4], 23)
         country = ascii(r[3], 3)
-        if station and country:
-            station = f'{station} [{country}]'
         language = names.get(r[5].strip(), '')
-        if language:
-            station = f'{station}, {language}'
+        suffix = (f' [{country}]' if country else '') + (f', {language}' if language else '')
+        station = (name[:max(8, LIMIT - len(suffix))].rstrip(' ,.-') + suffix)[:LIMIT] if name else ''
         if station:
             rows.add((hz, mask, begin, stop, start_day.isoformat(), stop_day.isoformat(), station))
     lines = [f'# EiBi {season.upper()} {first} {end} {updated} {BASE}sked-{season}.csv\n']

@@ -12,13 +12,17 @@
 
 namespace zdx {
 // Values are stored in memories and recordings: append only.
-// SAM: synchronous AM, both sidebands, detected against a carrier PLL.
-enum class Demod { AM, USB, LSB, NFM, WFM, SAM };
+// SAM: synchronous AM, both sidebands, detected against a carrier PLL;
+// SAMU/SAML: the same, upper or lower sideband only.
+enum class Demod { AM, USB, LSB, NFM, WFM, SAM, SAMU, SAML };
 // Cycling order.
-inline constexpr Demod demods[]{Demod::AM,Demod::USB,Demod::LSB,Demod::SAM,Demod::NFM,Demod::WFM};
+inline constexpr Demod demods[]{Demod::AM,Demod::USB,Demod::LSB,Demod::SAM,Demod::SAMU,Demod::SAML,
+                                Demod::NFM,Demod::WFM};
 inline constexpr const char* label(Demod d) {
-    return d==Demod::AM?"AM":d==Demod::USB?"USB":d==Demod::LSB?"LSB":d==Demod::NFM?"NFM":d==Demod::SAM?"SAM":"WFM";
+    return d==Demod::AM?"AM":d==Demod::USB?"USB":d==Demod::LSB?"LSB":d==Demod::NFM?"NFM":d==Demod::SAM?"SAM":
+           d==Demod::SAMU?"SAM-U":d==Demod::SAML?"SAM-L":"WFM";
 }
+inline constexpr bool synchronous(Demod d) { return d==Demod::SAM || d==Demod::SAMU || d==Demod::SAML; }
 // The contiguous RF range (Hz) holding dial where the demodulator is offered,
 // if any: AM/USB/LSB/SAM on HF (0.1-30 MHz) and AM on the civil airband
 // (118-137 MHz); NFM 25-1000 MHz outside the airband (CB, 10 m, VHF/UHF land
@@ -35,7 +39,7 @@ struct Tuning {
     int cut=4000;
     bool fm() const { return demod==Demod::NFM || demod==Demod::WFM; }
     // Audio passband: NFM starts at 300 Hz to drop CTCSS tones (67-254 Hz).
-    int low() const { return demod==Demod::AM||demod==Demod::SAM||demod==Demod::WFM?50:demod==Demod::NFM?300:200; }
+    int low() const { return demod==Demod::AM||synchronous(demod)||demod==Demod::WFM?50:demod==Demod::NFM?300:200; }
     // Playback and the scope stop at 4 kHz.
     int high() const { return demod==Demod::NFM?3000:demod==Demod::WFM?4000:cut; }
     std::span<const int> cuts() const;

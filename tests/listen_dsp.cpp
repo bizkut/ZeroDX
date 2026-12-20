@@ -382,6 +382,25 @@ void test_synchronous_am() {
     check(!status.empty() && status.back() == "LK:1", "SAM did not lock 40 Hz off the dial");
     check(ratio > 0.8 && ratio < 1.25, "SAM level differs from AM on an ordinary signal");
 
+    // SAM-U and SAM-L: an AM station (1 kHz tone, carrier 10 Hz off the dial)
+    // with an interfering tone 2.5 kHz below or above the carrier. One
+    // sideband keeps the station and rejects the interferer on the other side;
+    // SAM with both sidebands keeps both (the control).
+    for (const bool upper : {true, false}) {
+        const double interferer = upper ? -2500 : 2500;
+        const auto mixed = analytic(rate, 2.0, {{10, 0.3}, {1010, 0.075}, {-990, 0.075}, {10 + interferer, 0.06}});
+        status.clear();
+        auto one = run_status({upper ? Demod::SAMU : Demod::SAML, 6070000, 4000}, mixed, status);
+        auto both = run({Demod::SAM, 6070000, 4000}, rate, mixed);
+        check(!status.empty() && status.back() == "LK:1", "SAM-U/L did not lock");
+        const double wanted = tone(one.pcm, 1000, begin), rejected = tone(one.pcm, 2500, begin);
+        // In SAM the one-sided interferer plays at about 0.4 of the two-sided tone.
+        check(tone(both.pcm, 2500, begin) > 0.25 * tone(both.pcm, 1000, begin), "the interferer is too weak to test rejection");
+        check(rejected < 0.05 * wanted, upper ? "SAM-U did not reject a lower-side interferer" : "SAM-L did not reject an upper-side interferer");
+        const double level = wanted / tone(both.pcm, 1000, begin);
+        check(level > 0.8 && level < 1.25, "SAM-U/L level differs from SAM");
+    }
+
     // Noise alone never reports a lock.
     status.clear();
     run_status({Demod::SAM, 6070000, 4000}, noise(size_t(rate * 2.0), 0.05), status);

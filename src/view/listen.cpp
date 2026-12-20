@@ -20,6 +20,7 @@ std::string rf(int hz) {
 }
 std::string width(Tuning t) {
     if (t.demod==Demod::AM || t.demod==Demod::SAM) return std::to_string(2*t.cut)+" Hz BW";
+    if (t.demod==Demod::SAMU || t.demod==Demod::SAML) return std::to_string(t.low())+"-"+std::to_string(t.cut)+" Hz";
     if (t.demod==Demod::NFM) return t.cut<=11000?"12.5k channel":"25k channel";
     if (t.demod==Demod::WFM) return "200 kHz";
     return std::to_string(t.low())+"-"+std::to_string(t.cut)+" Hz";
@@ -221,9 +222,12 @@ void Screen::listen() {
     box(0,0,320,30,p.panel);
     // SAM while receiving: green when locked to the carrier, grey when not
     // (no lock is a normal state, not an error).
-    const bool sam=tune.demod==Demod::SAM && v.receiving();
+    const bool sam=synchronous(tune.demod) && v.receiving();
     box(6,4,47,22,sam?(v.carrier?p.good:p.dim):p.accent,4);
-    text(14,7,39,label(tune.demod),p.bg,12);
+    // SAM-U and SAM-L need a smaller font to fit the badge.
+    const std::string_view mode=label(tune.demod);
+    if (mode.size()>3) text(9,9,43,std::string(mode),p.bg,10);
+    else text(14,7,39,std::string(mode),p.bg,12);
     text(60,3,141,khz(tune.dial),p.text,20);
     text(182,9,31,"kHz",p.dim,10);
     text(225,7,90,m.muted?"MUTED":"VOL  "+to_string(m.volume),m.muted?p.mark:p.good,12);
@@ -262,7 +266,7 @@ void Screen::listen() {
     std::string tail=std::string_view(band.name)=="NDB"?"   I Beacon ID   R Save":"   W Filter   R Save";
     if (tune.demod==Demod::NFM) tail=!v.squelch?"   Squelch off":v.carrier?"   Squelch open":"   Squelch closed";
     if (tune.demod==Demod::WFM) tail=v.rds.empty()?"   No RDS yet":"   "+rds(v.rds);
-    if (tune.demod==Demod::SAM) tail=v.carrier?"   Carrier locked":"   No carrier lock";
+    if (synchronous(tune.demod)) tail=v.carrier?"   Carrier locked":"   No carrier lock";
     text(7,133,220,file?(v.status.empty()?"Recorded audio  I Beacon ID":v.status):!v.label.empty()?v.label+"   6 Next frequency":
          v.hint.empty()?bank+tail:v.hint,p.dim,10);
     text(237,133,80,to_string(v.cursor)+" Hz",p.accent,10);
