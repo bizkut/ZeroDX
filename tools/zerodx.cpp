@@ -280,8 +280,10 @@ private:
     void live() {
         const char* password = std::getenv("ZERODX_KIWI_PASSWORD");
         KiwiConfig cfg{opt_.source, opt_.port, opt_.frequency, password ? password : ""};
-        std::cerr << opt_.command << " USB " << opt_.frequency << " Hz; UTC estimated from arrival, delay_ms="
-                  << opt_.delay_ms << '\n';
+        std::cerr << opt_.command << " USB " << opt_.frequency << " Hz; UTC "
+                  << (opt_.command == "kiwi-iq" ? "from GPS stamps when trusted, else " : "")
+                  << "estimated from arrival, delay_ms=" << opt_.delay_ms
+                  << (opt_.command == "kiwi-iq" ? " (arrival only)" : "") << '\n';
         const auto period = std::max(15, slot_samples(opt_.preset.mode) / sample_rate);
         auto deadline = steady_clock::now() + seconds(60 + (opt_.slots + 1) * period);
         auto timestamp = [&](size_t n, double rate) {
