@@ -2,6 +2,7 @@
 #include "core/hf/hfdl.hpp"
 #include "core/hf/identify.hpp"
 #include "src/model/softkeys.hpp"
+#include "core/session.hpp"
 #include <algorithm>
 #include <charconv>
 #include "core/wave.hpp"
@@ -46,6 +47,12 @@ Controller::Controller(Launch config) : options(std::move(config)), store(option
 Controller::~Controller() {
     stop_read.request_stop();
     cancel_fetch.request_stop();
+}
+
+bool Controller::note_refusal(const std::string& receiver, std::string_view error) {
+    if (!error.starts_with(owner_refused)) return false;
+    if (std::ranges::find(refused, receiver) == refused.end()) refused.push_back(receiver);
+    return true;
 }
 
 void Controller::notify(std::string text) {
@@ -207,6 +214,7 @@ void Controller::start() {
     m.waiting = false;
     m.preview.reset();
     open(Page::Radio);
+    if (m.controls.locked.empty()) skip_refused(pairs, [](const Candidate& c) { return c.receiver.id; });
     change(m.search.begin(m.controls, std::move(pairs), now));
     if (allow_remote && m.controls.locked.empty() && m.search.active()) refresh(true);
 }
@@ -391,6 +399,7 @@ void Controller::dispatch(RadioEvent event) {
     case RadioEvent::Error:
         if (!replay) { stat.failed = true; store.observe(stat); }
         std::cerr << event.error << '\n';
+        note_refusal(pair.receiver.id, event.error);
         change(s.failed(event.generation, event.error, now));
         break;
     case RadioEvent::Scan: return; // Scans run only from Listen

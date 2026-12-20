@@ -38,6 +38,14 @@ private:
     void multi_tick();
     void multi_start();
     std::vector<std::string> attempted;
+    // Receivers whose owner refused apps this session (KiwiSDR app limit).
+    // Automatic choices skip them; a receiver the operator chose is still
+    // used and reports the refusal. In memory only: owners change settings.
+    std::vector<std::string> refused;
+    bool note_refusal(const std::string& receiver, std::string_view error);
+    void skip_refused(auto& list, auto id) const {
+        std::erase_if(list, [&](const auto& item) { return std::ranges::find(refused, id(item)) != refused.end(); });
+    }
     void listen_key(int code);
     void listen_tick(Clock::time_point now);
     void listen_event(const RadioEvent& event);

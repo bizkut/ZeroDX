@@ -396,6 +396,7 @@ void Controller::listen_tick(Clock::time_point now) {
     if (!v.pinned.empty()) req.locked=v.pinned;
     auto choices=listen_receivers(req,model.receivers,tuning);
     std::erase_if(choices,[&](const Receiver& r){return std::ranges::find(attempted,r.id)!=attempted.end();});
+    if (req.locked.empty()) skip_refused(choices,[](const Receiver& r){return r.id;});
     const bool need_remote=choices.empty() || choices.front().public_directory;
     if (need_remote && (!choices.empty() || req.locked.empty() || req.locked.starts_with("spy:")) &&
         !options.offline && !options.no_directory && req.policy!=Policy::LocalOnly && now-refreshed>=30s) {
@@ -508,7 +509,11 @@ void Controller::listen_event(const RadioEvent& event) {
             v.status=event.error.empty()?"Finished":event.error;
             break;
         }
-        const bool retry=v.state==State::Connecting && v.selected.empty() && attempted.size()<3;
+        // Automatic also moves on when the owner refuses apps, which arrives
+        // about 10 s into a live stream; a chosen receiver reports it and stays.
+        const bool refusal=v.source && note_refusal(v.source->receiver.id,event.error);
+        const bool automatic=v.selected.empty() && v.pinned.empty();
+        const bool retry=(v.state==State::Connecting || refusal) && automatic && attempted.size()<3;
         listen_stop(event.error.empty()?"Stream ended":event.error);
         if (retry) v.state=State::Pending;
         break;
