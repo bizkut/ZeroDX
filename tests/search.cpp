@@ -61,8 +61,16 @@ int main() {
           "reconnect not after 5 s on the same receiver");
     check(s.failed(s.generation,"refused",now+8s)==Action::None && s.update(now+17s)==Action::None &&
           s.update(now+18s)==Action::Start, "second wait is not 10 s");
+    // Then 20, 40, and 60 s from there on.
+    auto at = now + 18s;
+    for (int wait : {20, 40, 60, 60}) {
+        check(s.failed(s.generation,"refused",at)==Action::None && s.update(at+std::chrono::seconds(wait-1))==Action::None &&
+              s.update(at+std::chrono::seconds(wait))==Action::Start, "reconnect waits are not 20, 40, 60, 60 s");
+        at += std::chrono::seconds(wait);
+    }
+    s.failed(s.generation,"refused",at);
     s.cancel();
-    check(s.update(now+600s)==Action::None && !s.active(), "K did not end reconnecting");
+    check(s.update(at+600s)==Action::None && !s.active(), "K did not end reconnecting");
     // A published limit counts from the first connection: reconnects never extend it.
     auto limited = a;
     limited.session_seconds = 60;

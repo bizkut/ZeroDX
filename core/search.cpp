@@ -167,7 +167,7 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
     if (status != Status::Replay && !request.locked.empty() && streamed_here) {
         const int limit = current()->receiver.session_seconds;
         if (limit <= 0 || now - held < seconds(limit)) {
-            const int wait = std::min(60, 5 << std::min(reconnects, 3));
+            const int wait = std::min(60, 5 << std::min(reconnects, 4));
             ++reconnects;
             retry_at = now + seconds(wait);
             status = Status::Connecting;
