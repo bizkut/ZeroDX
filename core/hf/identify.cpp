@@ -261,6 +261,16 @@ bool fax_rhythm(std::span<const int16_t> pcm, double* strength) {
 }
 } // namespace
 
+SignalId identify(std::span<const int16_t> pcm, int64_t tick, int cursor_hz) {
+    auto id = identify_signal(pcm, tick, cursor_hz);
+    if ((id.mode && *id.mode != Mode::CW && *id.mode != Mode::WSPR) ||
+        id.reason == "Window too short" || id.reason == "Cursor outside audio band") return id;
+    auto data = identify_data(pcm, tick, cursor_hz);
+    if (data.mode) return data;
+    if (!id.mode && (id.reason.starts_with("No signal") || id.reason == "Unrecognized modulation")) id.reason = data.reason;
+    return id;
+}
+
 SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz) {
     SignalId id;
     if (pcm.size() < size_t(2 * rate)) { id.reason = "Window too short"; return id; }

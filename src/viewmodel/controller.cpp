@@ -425,16 +425,7 @@ void Controller::probe_signal() {
         if (!matches.empty()) probe.schedule=matches.front().service+" / "+matches.front().station;
     }
     analysis=std::async(std::launch::async,[window=std::move(window),cursor=m.cursor] {
-        // FT8, FT4 and JS8 are named by a decode and stand. CW and WSPR come
-        // from keying and sync patterns, which FSK also shows (one tone of
-        // RTTY keys on and off), so a data mode its own decoder accepts wins.
-        auto id=identify_signal(window.samples,window.tick,cursor);
-        if ((id.mode && *id.mode!=Mode::CW && *id.mode!=Mode::WSPR) ||
-            id.reason=="Window too short" || id.reason=="Cursor outside audio band") return id;
-        auto data=hf::identify_data(window.samples,window.tick,cursor);
-        if (data.mode) return data;
-        if (!id.mode && (id.reason.starts_with("No signal") || id.reason=="Unrecognized modulation")) id.reason=data.reason;
-        return id;
+        return hf::identify(window.samples,window.tick,cursor);
     });
     probe.pending=true;
     open(Page::Signal);

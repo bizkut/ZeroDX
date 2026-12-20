@@ -375,10 +375,17 @@ CwEvidence check_cw(std::span<const int16_t> seg, const Envelope& envelope, doub
     auto last = text.find_last_not_of(' ');
     if (first == std::string::npos) return out;
     text = text.substr(first, last - first + 1);
-    int alnum = 0;
-    for (char ch : text)
-        if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) ++alnum;
-    if (text.size() < 2 || alnum < 2) return out;
+    // Keyed noise or a pulsed tone (fax phasing) decodes as lone dots and
+    // dashes: require a word of two or more characters that is not only E,
+    // T and I, as real CW gives within seconds (CQ, DE, 5NN, TU).
+    bool word = false;
+    for (size_t at = 0; at < text.size() && !word;) {
+        const size_t end = std::min(text.find(' ', at), text.size());
+        const auto w = std::string_view(text).substr(at, end - at);
+        word = w.size() >= 2 && w.find_first_not_of("ETI") != std::string_view::npos;
+        at = end + 1;
+    }
+    if (!word) return out;
 
     out.valid = true;
     out.unit_blocks = best_unit;
@@ -684,7 +691,9 @@ SignalId identify_signal(std::span<const int16_t> pcm_in, int64_t tick_in, int c
         return out;
     }
 
-    if (cw.valid) {
+    // CW is one keyed tone: keyed sidebands keep it under about 100 Hz. Wider
+    // keyed clusters are multi-tone modes (Olivia, MFSK), measured 170 Hz live.
+    if (cw.valid && cluster.width <= 120.0) {
         out.mode = Mode::CW;
         out.bandwidth = static_cast<float>(cluster.width);
         out.baud = static_cast<float>(double(kRate / kEnvelopeBlock) / cw.unit_blocks);

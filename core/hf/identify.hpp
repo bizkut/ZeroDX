@@ -11,4 +11,8 @@ namespace zdx::hf {
 // the decoder settings that worked. NAVTEX needs a complete ZCZC bulletin;
 // other FEC-checked SITOR-B traffic is SITOR-B.
 SignalId identify_data(std::span<const int16_t> pcm, int64_t tick, int cursor_hz);
+// V ID: FT8, FT4 and JS8 are named by a decode and stand. CW and WSPR come
+// from keying and sync patterns, which FSK also shows (one tone of RTTY keys
+// on and off), so a data mode its own decoder accepts wins.
+SignalId identify(std::span<const int16_t> pcm, int64_t tick, int cursor_hz);
 }

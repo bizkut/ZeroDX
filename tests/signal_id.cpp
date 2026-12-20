@@ -253,6 +253,29 @@ void test_cw_positive() {
     require(id.baud > 10.0f && id.baud < 25.0f, "CW baud estimate");
 }
 
+// Found live: keyed signals that are not CW. A tone pulsed at a steady rate
+// (fax phasing, on 2320 Hz) decodes only as lone dots and dashes, and an
+// MFSK signal hopping over 8 tones 30 Hz apart (Olivia-like) is too wide.
+void test_cw_negatives() {
+    // Script of only E, T and I, keyed like CW.
+    const auto pulsed = synth_cw(". . -/. . ../- . ./. - ./. . ./-/. ..", 20, 2320, 350);
+    SignalId id = check(pulsed, 0, 2320);
+    require(!id.mode || *id.mode != Mode::CW, "pulsed tone of only E/T/I called CW: " + id.reason);
+    std::vector<int16_t> mfsk(size_t(kRate) * 30);
+    std::minstd_rand rng(7);
+    double phase = 0;
+    for (size_t i = 0; i < mfsk.size(); ++i) {
+        static double hz = 2450;
+        if (i % (kRate / 31) == 0) hz = 2400 + 30.0 * double(rng() % 8);
+        const bool on = (i / (kRate * 2)) % 3 != 2; // overs with pauses, keyed like CW at a large scale
+        phase += 2 * kPi * hz / kRate;
+        mfsk[i] = static_cast<int16_t>(on ? std::lround(6000 * std::sin(phase)) : 0);
+    }
+    add_noise(mfsk, 300, 11);
+    id = check(mfsk, 0, 2500);
+    require(!id.mode || *id.mode != Mode::CW, "8-tone MFSK called CW: " + id.reason);
+}
+
 void test_wspr_partial() {
     // 60 s of a WSPR transmission aligned to an even 120 s UTC slot.
     constexpr size_t slot = 120 * kRate; // 120 s in 12 kHz ticks/samples.
@@ -283,6 +306,7 @@ int main() try {
     test_ft8_positive_and_off_cursor();
     test_js8_normal();
     test_cw_positive();
+    test_cw_negatives();
     test_wspr_partial();
     std::cout << "signal_id tests passed\n";
     return 0;
