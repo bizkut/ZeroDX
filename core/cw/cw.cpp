@@ -69,6 +69,13 @@ constexpr float square(float x) { return x * x; }
 
 } // namespace
 
+char morse_character(std::string_view elements) {
+    if (elements.empty() || elements.size() > 7) return 0;
+    unsigned key = 1;
+    for (char element : elements) key = 2 * key + (element == '-');
+    return morse_table[key];
+}
+
 CwDecoder::CwDecoder(int tone_hz, bool hide_e_t) : hide_e_t_(hide_e_t) {
     if (tone_hz <= 0 || tone_hz >= sample_rate / 2) {
         throw std::invalid_argument("CW pitch must be between 0 and 6000 Hz (exclusive)");

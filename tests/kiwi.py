@@ -70,6 +70,13 @@ def exchange(conn, case):
         if case == 'malformed':
             conn.sendall(frame(snd(0, b'\x00', True)))
             return
+        if case == 'apps':
+            # About 10 s in, firmware that has classified the client as an app
+            # sends too_busy=<owner's app limit> and closes.
+            for seq in range(2):
+                conn.sendall(frame(snd(seq, recording[:2048], False)))
+            conn.sendall(frame(b'MSG too_busy=0'))
+            return
         # A partial stale slot, ping inside a fragmented message, then a gap.
         packet = snd(0, bytes(1024), False)
         conn.sendall(frame(packet[:12], 0x02) + frame(b'z', 0x89) + frame(packet[12:], 0x80))
@@ -94,7 +101,7 @@ def redirect(conn, location):
         assert stream.read() == b'', 'client sent data to a redirecting server'
 
 
-for case in ['relative', 'loop', 'foreign']:
+for case in ['relative', 'loop', 'foreign', 'offline']:
     with socket.socket() as listener, socket.socket() as other:
         for s in (listener, other):
             s.bind(('127.0.0.1', 0))
@@ -115,6 +122,10 @@ for case in ['relative', 'loop', 'foreign']:
                         conn, _ = listener.accept()
                         with conn:
                             redirect(conn, b'/ws/kiwi/1/SND')
+                elif case == 'offline':
+                    conn, _ = listener.accept()
+                    with conn:
+                        redirect(conn, b'/ws/kiwi/1/snd/?kiwi_not_found')
                 else:
                     conn, _ = listener.accept()
                     with conn:
@@ -133,10 +144,11 @@ for case in ['relative', 'loop', 'foreign']:
         if case == 'relative':
             assert proc.returncode == 0 and out.splitlines() == ['GJ0KYZ RK9AX MO05'], (out, err)
         else:
-            expected = 'more than 3 times' if case == 'loop' else 'not followed: a different host'
+            expected = {'loop': 'more than 3 times', 'offline': 'offline',
+                        'foreign': 'not followed: a different host'}[case]
             assert proc.returncode == 1 and not out and expected in err, err
 
-for case in [512, 1021, 'busy', 'malformed']:
+for case in [512, 1021, 'busy', 'malformed', 'apps']:
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         listener.listen(1)
@@ -154,4 +166,6 @@ for case in [512, 1021, 'busy', 'malformed']:
         if isinstance(case, int):
             assert proc.returncode == 0 and out.splitlines() == ['GJ0KYZ RK9AX MO05'], (out, err)
         else:
-            assert proc.returncode == 1 and not out and ('busy' if case == 'busy' else 'odd PCM16') in err, err
+            expected = {'busy': 'KiwiSDR is busy', 'malformed': 'odd PCM16',
+                        'apps': 'Receiver refuses app connections (owner setting)'}[case]
+            assert proc.returncode == 1 and not out and expected in err, err

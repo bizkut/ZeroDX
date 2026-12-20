@@ -9,6 +9,9 @@
 
 namespace zdx {
 
+// ".-" -> 'A'; 0 when the elements are not a known character.
+char morse_character(std::string_view elements);
+
 class CwDecoder {
 public:
     // hide_e_t: hold a word while it has only E and T (single dots and

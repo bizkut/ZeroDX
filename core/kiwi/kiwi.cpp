@@ -1,5 +1,6 @@
 #include "kiwi.hpp"
 #include "core/net.hpp"
+#include "core/session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -336,6 +337,10 @@ public:
         for (int hop = 0;; ++hop) {
             const auto location = handshake_once(target.host, target.port, target.path);
             if (!location) return;
+            // KiwiSDR's proxy answers for a receiver that is not connected to
+            // it with a redirect to "...?kiwi_not_found".
+            if (location->find("kiwi_not_found") != std::string::npos)
+                throw std::runtime_error("KiwiSDR is offline (its proxy cannot reach it)");
             if (hop == kMaxRedirects) {
                 throw std::runtime_error("KiwiSDR redirected more than " + std::to_string(kMaxRedirects) +
                                          " times; last to " + *location);
@@ -894,7 +899,18 @@ private:
     }
 
     void handle_msg_item(std::string_view key, std::string_view value) {
+        // too_busy=N at connect: all N channels are in use. Once streaming
+        // (about 10 s in) the firmware has classified this client as a
+        // non-browser app and refuses it when the owner's app limit, N here,
+        // is reached; 0 means no apps at all (KiwiSDR support/stats.cpp,
+        // ext_api_nchans). Its reference client kiwirecorder is cut the same way.
         if (key == "too_busy") {
+            if (streaming_) {
+                int64_t apps = 0;
+                parse_i64(value, apps);
+                throw std::runtime_error(std::string(owner_refused) +
+                    (apps > 0 ? ": its " + std::to_string(apps) + " app channels are in use" : " (owner setting)"));
+            }
             throw std::runtime_error("KiwiSDR is busy (no free receiver channels)");
         }
         if (key == "badp") {

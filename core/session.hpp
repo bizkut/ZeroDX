@@ -2,8 +2,13 @@
 #include <atomic>
 #include "core/discovery.hpp"
 #include <span>
+#include <string_view>
 
 namespace zdx {
+// Start of the error a transport reports when the receiver's owner refuses
+// apps such as ZeroDX (only web browsers allowed, or the app channels full).
+// Not a fault: never reconnect to that receiver for it.
+inline constexpr std::string_view owner_refused = "Receiver refuses app connections";
 struct SessionHooks {
     // True continues capture. Slots, samples, and gaps belong to this session only.
     std::function<bool(int64_t tick, std::span<const int16_t> pcm, bool first)> samples;

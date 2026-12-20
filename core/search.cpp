@@ -1,4 +1,5 @@
 #include "search.hpp"
+#include "core/session.hpp"
 #include <algorithm>
 
 namespace zdx {
@@ -155,7 +156,9 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
         deadline = now + budget(request.mode);
         attempts = 1;
     }
-    if (status != Status::Replay && !retried &&
+    // The owner refuses apps: reconnecting would only be refused again.
+    const bool refused = reason.starts_with(owner_refused);
+    if (status != Status::Replay && !retried && !refused &&
         (status == Status::Confirmed || status == Status::Quiet || !request.locked.empty())) {
         retried = true;
         return start(now);
@@ -164,7 +167,7 @@ Action Search::failed(uint64_t id, std::string reason, Time now) {
     // 10, 20, 40 then 60 s, until the server's published session limit
     // (counted from the first connection) or K. A receiver that never
     // streamed still gets one retry only.
-    if (status != Status::Replay && !request.locked.empty() && streamed_here) {
+    if (status != Status::Replay && !request.locked.empty() && streamed_here && !refused) {
         const int limit = current()->receiver.session_seconds;
         if (limit <= 0 || now - held < seconds(limit)) {
             const int wait = std::min(60, 5 << std::min(reconnects, 4));

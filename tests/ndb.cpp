@@ -18,7 +18,7 @@ namespace {
 void require(bool ok, const std::string& why) { if (!ok) throw std::runtime_error(why); }
 
 const std::map<char, std::string> morse{{'A', ".-"}, {'B', "-..."}, {'L', ".-.."}, {'O', "---"},
-                                        {'X', "-..-"}, {'Y', "-.--"}, {'Z', "--.."}, {'T', "-"}, {'E', "."}, {'3', "...--"}};
+                                        {'X', "-..-"}, {'Y', "-.--"}, {'Z', "--.."}, {'T', "-"}, {'E', "."}, {'W', ".--"}, {'3', "...--"}};
 
 // A keyed identification tone as heard in USB at the carrier: the ID sent
 // `repeats` times at `wpm`, each followed by `dash_s` of steady tone (some
@@ -49,7 +49,41 @@ std::vector<int16_t> beacon(const std::string& id, int tone, int repeats, double
     return pcm;
 }
 
+// A weak beacon keyed with measured timings (ms) rather than ideal Morse:
+// AW at 382 kHz near Seattle (Dec 2026) sent 140 ms dots, 380 ms dashes, 120 ms
+// gaps inside a letter and 340 ms between letters, every 6 s, its 1022 Hz tone
+// about 15 dB above the noise in 20 ms.
+std::vector<int16_t> measured_beacon(const std::string& id, int tone, double amplitude, int repeats, double every_s,
+                                     int dot_ms, int dash_ms, int element_ms, int letter_ms, unsigned seed) {
+    std::vector<int16_t> pcm(size_t((every_s * repeats + 2) * sample_rate), 0);
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> noise(0, 700);
+    for (auto& s : pcm) s = int16_t(std::lround(noise(rng)));
+    const auto ms = [](int v) { return size_t(v) * sample_rate / 1000; };
+    for (int r = 0; r < repeats; ++r) {
+        size_t at = size_t((0.5 + r * every_s) * sample_rate);
+        for (char c : id) {
+            for (char e : morse.at(c)) {
+                const size_t length = ms(e == '.' ? dot_ms : dash_ms);
+                for (size_t i = at; i < at + length && i < pcm.size(); ++i)
+                    pcm[i] = int16_t(std::clamp(pcm[i] + amplitude * std::sin(2 * std::numbers::pi * tone * double(i) / sample_rate),
+                                                -32768.0, 32767.0));
+                at += length + ms(element_ms);
+            }
+            at += ms(letter_ms - element_ms);
+        }
+    }
+    return pcm;
+}
+
 void identification() {
+    // The live CW decoder split this beacon's elements into separate letters
+    // (E T T E ...); the slow keying reader reads it.
+    for (unsigned seed : {11u, 12u, 13u}) {
+        auto aw = identify_beacon(measured_beacon("AW", 1022, 250, 9, 6, 140, 380, 120, 340, seed));
+        require(std::abs(aw.tone_hz - 1022) <= 4 && aw.ident == "AW" && aw.repeats >= 5,
+                "weak slow beacon not read: [" + aw.text + "] -> " + aw.ident);
+    }
     auto a = identify_beacon(beacon("XYZ", 1020, 3, 15));
     require(std::abs(a.tone_hz - 1020) <= 4 && a.ident == "XYZ" && a.repeats >= 2,
             "1020 Hz ID not identified: [" + a.text + "] -> " + a.ident);

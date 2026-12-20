@@ -1,4 +1,5 @@
 #include "core/search.hpp"
+#include "core/session.hpp"
 #include <stdexcept>
 using namespace zdx;
 using namespace std::chrono_literals;
@@ -71,6 +72,11 @@ int main() {
     s.failed(s.generation,"refused",at);
     s.cancel();
     check(s.update(at+600s)==Action::None && !s.active(), "K did not end reconnecting");
+    // A receiver whose owner refuses apps (cut after it streamed) is not retried.
+    s.begin(fixed,{list.front()},now);
+    s.stream(s.generation,false,false);
+    check(s.failed(s.generation,std::string(zdx::owner_refused)+" (owner setting)",now+10s)==Action::Stop &&
+          s.status==Status::Failed && !s.active(), "reconnected to a receiver that refuses apps");
     // A published limit counts from the first connection: reconnects never extend it.
     auto limited = a;
     limited.session_seconds = 60;
