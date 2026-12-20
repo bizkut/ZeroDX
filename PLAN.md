@@ -188,7 +188,7 @@ Short headless Cardputer Zero test: two consecutive slots per mode at real-time 
 | FT4 | 552 ms / 7.5 s | 26.77 MiB | 1.40% | 14/18 streamed, 15/18 on file replay |
 | JS8 Normal | 3197 ms / 15 s | 69.39 MiB | 3.50% | Both heartbeat slots decoded |
 
-The file replay missed `AC6BW KR9A R 559 WI`, `CQ RU W0FRC DM79` and `W7BOB KJ7G RR73`; streaming also missed `W9JA PY2APK RRR`. Separate nine-slot JS8 file replay completed in 18.8 s. The maximum measured temperature across tests was 54.8 °C. Arrival-based UTC alignment remains approximate. Public KiwiSDR reception, longer sessions, live tuning accuracy, UI and speaker load remain unverified.
+The file replay missed `AC6BW KR9A R 559 WI`, `CQ RU W0FRC DM79` and `W7BOB KJ7G RR73`; streaming also missed `W9JA PY2APK RRR`. Separate nine-slot JS8 file replay completed in 18.8 s. The maximum measured temperature across tests was 54.8 °C. At this milestone, arrival-based UTC alignment was approximate and public KiwiSDR reception, longer sessions, live tuning accuracy, UI and speaker load were unverified; later sections record what has since been checked (live KiwiSDR decoding in the off-air entries, KiwiSDR GPS time on IQ streams under the transports).
 
 ### 2. Expand the receiver engine
 
