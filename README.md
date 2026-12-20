@@ -41,7 +41,7 @@ them. Thresholds and live results are documented in [PLAN.md](PLAN.md).
 [releases](https://github.com/bizkut/ZeroDX/releases) and install it on the Cardputer:
 
 ```bash
-sudo apt install ./ZeroDX_0.20.2_rev1_arm64.deb
+sudo apt install ./ZeroDX_0.20.3_rev1_arm64.deb
 ```
 
 The app appears in the launcher. Settings and logs live in `~/.config/zerodx`.
