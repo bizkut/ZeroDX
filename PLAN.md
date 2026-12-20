@@ -450,7 +450,7 @@ FT8, FT4 and JS8 Normal require a complete aligned slot and a matching decode at
   | 7.022 MHz | contest CW at 500, 1500, 2000, 2416 Hz (decoder: GD4EIP 5NN 28 TU...) | **CW** at all four (29-70 Hz wide) |
   | 8.4145 MHz | DSC call, decoder: malformed | was CW; now Unknown, "FSK 165 Hz shift" (speed misread as 2000 Bd) |
   | 7.880 MHz | DWD fax frequency: a pulsed tone at 2320 Hz, no chart | was CW ("E E E N T T T E"); now Unknown |
-  | 10.1008 MHz | DWD RTTY, 50 Bd 450 Hz (published schedule; no decoder here) | still **CW** (85 Hz wide: one keyed tone of the pair). Known limit |
+  | 10.1008 MHz | suspected DWD RTTY (scheduled 50 Bd 450 Hz; tones seen at 1476 and 1925 Hz; not decoded, no decoder here) | **CW** (85 Hz wide). Inconclusive: no ground truth; if it is RTTY, CW is wrong |
   | 518 kHz, 14.083, 14.230 MHz | no NAVTEX, RTTY or SSTV in the window | inconclusive |
 
   Fixes from this: a CW result needs a narrow signal (120 Hz at most) and a decoded word of two or more characters not only E, T and I. FSK-specific tuning was tried and reverted: without decoded ground truth for DSC and the 50 Bd RTTY it could not be validated. *Tests:* `tests/signal_id.cpp` keeps a pulsed E/T/I-only tone and an 8-tone MFSK signal from being called CW (each fails without its rule).
