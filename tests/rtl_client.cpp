@@ -15,6 +15,9 @@ struct rtlsdr_dev {
     bool open = false, streaming = false, cancelled = false;
     uint32_t rate = 0, center = 0;
     int direct = 0, ppm = 0, gain = 0;
+    // FC0013 oscillator calibration: tracks the frequency unless frozen.
+    enum rtlsdr_tuner tuner = RTLSDR_TUNER_FC0013;
+    int frozen = -1, register_reads = 0;
 } radio;
 static std::ifstream recording;
 extern "C" {
@@ -38,6 +41,15 @@ int rtlsdr_get_direct_sampling(rtlsdr_dev_t* dev) { return dev->direct; }
 int rtlsdr_set_tuner_gain_mode(rtlsdr_dev_t*, int manual) { return manual ? 0 : -1; }
 int rtlsdr_set_tuner_gain(rtlsdr_dev_t* dev, int n) { dev->gain = n; return 0; }
 int rtlsdr_set_center_freq(rtlsdr_dev_t* dev, uint32_t n) { dev->center = n; return 0; }
+enum rtlsdr_tuner rtlsdr_get_tuner_type(rtlsdr_dev_t* dev) { return dev->tuner; }
+void rtlsdr_set_i2c_repeater(rtlsdr_dev_t*, int) {}
+int rtlsdr_i2c_write_fn(void*, uint8_t, uint8_t* buf, int len) { return *buf == 0x0e ? len : -1; }
+int rtlsdr_i2c_read_fn(void* dev, uint8_t, uint8_t* buf, int len) {
+    auto& r = *static_cast<rtlsdr_dev_t*>(dev);
+    ++r.register_reads;
+    *buf = uint8_t(0x40 | (r.frozen >= 0 ? r.frozen : r.center < 100'000'000 ? 53 : 25));
+    return len;
+}
 int rtlsdr_reset_buffer(rtlsdr_dev_t* dev) { dev->cancelled = false; return 0; }
 int rtlsdr_cancel_async(rtlsdr_dev_t* dev) { dev->cancelled = true; return 0; }
 int rtlsdr_read_async(rtlsdr_dev_t* dev, rtlsdr_read_async_cb_t cb, void* ctx, uint32_t, uint32_t) {
@@ -74,6 +86,25 @@ int main(int argc, char** argv) {
             receive_usb("serial:123", config, sink);
             if (radio.open || !radio.cancelled || radio.center != config.center_hz ||
                 radio.gain != 197 || radio.ppm != -3) throw std::runtime_error("USB configuration or cancellation failed");
+        } else if (std::string_view(argv[1]) == "stuck") {
+#ifdef rtlsdr_STATIC
+            // A frozen FC0013 is refused before streaming, whatever its value;
+            // other tuners are never probed.
+            for (int code : {0, 45, 63}) {
+                radio.frozen = code;
+                std::string error;
+                try { receive_usb("0", config, sink); } catch (const std::exception& e) { error = e.what(); }
+                if (error != "RTL-SDR tuner stuck: replug the dongle" || radio.open)
+                    throw std::runtime_error("frozen at " + std::to_string(code) + ": " + error);
+            }
+            radio.tuner = RTLSDR_TUNER_R820T;
+            radio.register_reads = 0;
+            recording.open(argv[2], std::ios::binary);
+            receive_usb("0", config, sink);
+            if (radio.register_reads) throw std::runtime_error("probed an R820T as an FC0013");
+#else
+            return 0; // system librtlsdr: no access to tuner registers
+#endif
         } else {
             receive_rtl_tcp("127.0.0.1", std::stoi(argv[2]), config, sink);
             if (slots.gaps() != 1) throw std::runtime_error("did not invalidate partial slot after reconnect");

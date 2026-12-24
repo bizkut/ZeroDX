@@ -5,12 +5,22 @@
 
 #include <array>
 #include <charconv>
+#include <cstdlib>
 #include <exception>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+
+#ifdef rtlsdr_STATIC
+// Internal to the bundled librtlsdr, which reports no PLL lock for the FC0013.
+extern "C" {
+void rtlsdr_set_i2c_repeater(rtlsdr_dev_t* dev, int on);
+int rtlsdr_i2c_write_fn(void* dev, uint8_t addr, uint8_t* buf, int len);
+int rtlsdr_i2c_read_fn(void* dev, uint8_t addr, uint8_t* buf, int len);
+}
+#endif
 
 namespace zdx {
 namespace {
@@ -71,6 +81,33 @@ void check(int result, const char* operation) {
                                  " failed (" + std::to_string(result) + ")");
 }
 
+#ifdef rtlsdr_STATIC
+// The FC0013's oscillator calibration (register 0x0e, 6 bits) after tuning.
+std::optional<int> fc0013_calibration(rtlsdr_dev_t* dev, uint32_t hz) {
+    if (rtlsdr_set_center_freq(dev, hz) != 0) return {};
+    constexpr uint8_t address = 0xc6;
+    uint8_t value = 0x0e;
+    rtlsdr_set_i2c_repeater(dev, 1);
+    const bool read = rtlsdr_i2c_write_fn(dev, address, &value, 1) >= 0 &&
+                      rtlsdr_i2c_read_fn(dev, address, &value, 1) >= 0;
+    rtlsdr_set_i2c_repeater(dev, 0);
+    return read ? std::optional(value & 0x3f) : std::nullopt;
+}
+
+// An FC0013 can freeze: it accepts every frequency but keeps receiving the
+// same one, until it loses power (seen on 2026-12-24; a USB reset did not
+// help). Its calibration tracks the oscillator, so 96 and 110 MHz must differ:
+// 53 and about 25 on the dongle measured, and 63 when it cannot lock.
+void check_tuner(rtlsdr_dev_t* dev) {
+    if (rtlsdr_get_tuner_type(dev) != RTLSDR_TUNER_FC0013) return;
+    const auto low = fc0013_calibration(dev, 96'000'000), high = fc0013_calibration(dev, 110'000'000);
+    if (!low || !high) return; // a USB fault fails the real tuning with its own error
+    const auto railed = [](int code) { return code == 0 || code == 0x3f; };
+    if (railed(*low) || railed(*high) || std::abs(*low - *high) < 10)
+        throw std::runtime_error("RTL-SDR tuner stuck: replug the dongle");
+}
+#endif
+
 struct Capture {
     rtlsdr_dev_t* device;
     double rate;
@@ -127,6 +164,9 @@ void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink
             throw std::runtime_error("RTL-SDR USB dongle changed during selection");
     }
 
+#ifdef rtlsdr_STATIC
+    if (!config.direct) check_tuner(raw);
+#endif
     if (rtlsdr_get_freq_correction(raw) != config.ppm)
         check(rtlsdr_set_freq_correction(raw, config.ppm), "set frequency correction");
     check(rtlsdr_set_sample_rate(raw, config.rate), "set sample rate");
