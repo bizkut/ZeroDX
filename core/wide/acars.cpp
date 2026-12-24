@@ -1,4 +1,5 @@
 #include "core/wide/wide.hpp"
+#include "core/wide/acars_fields.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -37,6 +38,7 @@ class Acars final : public Decoder {
     };
     enum class Stage { Hunt, Header, AfterHeader, Text, BcsLow, BcsHigh, End };
     Sink sink_;
+    const bool timed_;
     std::array<float, 8> samples_{};
     std::array<Lane, samples_per_bit> lanes_{};
     unsigned cursor_ = 0, lane_ = 0;
@@ -118,7 +120,21 @@ class Acars final : public Decoder {
                 }
             }
         }
-        sink_.report({frame_at_, "ACARS", std::move(line), std::nullopt});
+        AcarsMessage m;
+        m.label = {header_.data() + 9, 2};
+        if (address.front() == 0) m.aircraft = "All aircraft";
+        else m.aircraft = address.substr(address.find_first_not_of('.'));
+        if (!text.empty()) {
+            m.number = text.substr(0, 4);
+            m.flight = text.substr(4, 6);
+            m.text = text.substr(10);
+        }
+        m.mode = header_[0];
+        m.ack = header_[8];
+        m.block = header_[11];
+        m.down = down_;
+        if (timed_) m.tick = frame_at_;
+        sink_.report({frame_at_, "ACARS", std::move(line), std::nullopt, acars_fields(m)});
     }
 
     void octet(uint8_t v) {
@@ -219,7 +235,7 @@ class Acars final : public Decoder {
     }
 
 public:
-    explicit Acars(Sink sink) : sink_(std::move(sink)) {}
+    Acars(Sink sink, bool timed) : sink_(std::move(sink)), timed_(timed) {}
 
     void push(int64_t tick, std::span<const int16_t> pcm) override {
         if (pcm.empty()) return;
@@ -251,7 +267,7 @@ public:
 };
 } // namespace
 
-std::unique_ptr<Decoder> acars(Config, Sink sink) {
-    return std::make_unique<Acars>(std::move(sink));
+std::unique_ptr<Decoder> acars(Config config, Sink sink) {
+    return std::make_unique<Acars>(std::move(sink), config.timed);
 }
 } // namespace zdx::hf

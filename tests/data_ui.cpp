@@ -4,6 +4,7 @@
 #include "src/view/screen.hpp"
 #include "core/recording.hpp"
 #include "fake_rtl_tcp.hpp"
+#include "acars_signal.hpp"
 #include "aprs_signal.hpp"
 #include <fstream>
 #include <iostream>
@@ -116,6 +117,45 @@ int main(int argc,char** argv) try {
     check(s.active() && s.current() && s.current()->dial==24915000 && m.hint.find("24 MHz")!=std::string::npos,"FT8 did not start on the dongle");
     until([&]{return rtl.last_center==24915000+60000;},"dongle not tuned for FT8");
     keys("k"); vm.model.controls.locked.clear(); vm.open(Page::Home);
+    // ACARS from a recording: Enter opens the message with labeled fields.
+    {
+        using namespace acars_signal;
+        const auto file=root/"recordings/1797788000000_ACARS.wav";
+        Pcm pcm(12000,0);
+        for (auto [body,head]:{std::pair{"M01AMH0389","2.9M-MTI\x15Q01"},
+                               std::pair{"M02AMH01733C01 POSWX 0173/24 VIDP/WMKK .9M-MVL\r\n/POS N003.675E101.535/UTC 130100/FL 210/ETA 1345",
+                                         "2.9M-MVL\x15" "802"}}) {
+            const auto burst=modulate(frame(body,head),{.tail=6000});
+            pcm.insert(pcm.end(),burst.begin(),burst.end());
+        }
+        write_audio(file,{"lab",131550000,"ACARS",false,0},1797788000000LL*12,pcm);
+        keys("p");
+        const auto at=std::ranges::find_if(m.files,[](const Receiver& r){return r.name.ends_with("_ACARS.wav");});
+        check(at!=m.files.end(),"ACARS recording not listed");
+        vm.model.selected=int(at-m.files.begin());
+        keys("\r");
+        until([&]{return m.rows.size()==2;},"ACARS recording did not decode");
+        if (m.page!=Page::Decode) keys(" ");
+        shot("acars");
+        keys("\r"); check(m.page==Page::Detail,"Enter did not open the message");
+        auto field=[&](std::string_view label){
+            for (auto& f:m.rows[size_t(m.selected)].fields) if (f.label==label) return f.value;
+            return std::string{};
+        };
+        check(field("From")=="VIDP" && field("To")=="WMKK" && field("Position")=="3.675 N, 101.535 E","ACARS contents not labeled");
+        shot("acars-detail");
+        for (int i=0;i<40;++i) { keys("x"); vm.tick(); lv_timer_handler(); lv_refr_now(nullptr); }
+        const int end=m.detail_row;
+        check(end>0 && end<20,"scroll did not stop at the end of the message");
+        shot("acars-detail-end");
+        keys("f"); check(m.detail_row==end-1,"Up did not scroll back");
+        keys("c"); check(m.selected==1 && m.detail_row==0 && field("Type")=="Link test (Q0)","Older did not open the previous message");
+        shot("acars-link-test");
+        keys("z"); check(m.selected==0,"Newer did not return");
+        keys("\033"); check(m.page==Page::Decode,"Esc did not return to the list");
+        keys("k");
+        fs::remove(file);
+    }
     // 4 Mode opens the list; pick APRS.
     keys("v"); check(m.page==Page::Modes,"Mode did not open the mode list");
     const int aprs_row=int(std::ranges::find(mode_order,Mode::APRS)-std::begin(mode_order));

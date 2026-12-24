@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(zerodx VERSION 0.20.23 LANGUAGES C CXX)
+project(zerodx VERSION 0.20.24 LANGUAGES C CXX)
 option(USE_DESKTOP "SDL simulator instead of Linux framebuffer" ON)
 option(ZDX_BUILD_CLI "Build the headless CLI and desktop media preview" ${USE_DESKTOP})
 set(CMAKE_CXX_STANDARD 20)
@@ -70,9 +70,9 @@ add_library(zdx-hf STATIC core/hf/rtty.cpp core/hf/psk.cpp core/hf/sstv.cpp core
     core/hf/beacon.cpp core/hf/identify.cpp core/hf/replay.cpp core/hf/sitor.cpp core/hf/dsc.cpp
     core/hf/selcal.cpp core/hf/hfdl.cpp core/hf/hfdl_reports.cpp
     core/wide/replay.cpp core/wide/analog.cpp core/wide/adsb.cpp core/wide/ism.cpp
-    core/wide/aprs.cpp core/wide/acars.cpp core/wide/ais.cpp core/wide/rs41.cpp
+    core/wide/aprs.cpp core/wide/acars.cpp core/wide/acars_fields.cpp core/wide/ais.cpp core/wide/rs41.cpp
     core/wide/pocsag.cpp core/wide/flex.cpp core/wide/voice.cpp core/wide/ysf.cpp)
-target_link_libraries(zdx-hf PUBLIC zdx-reception PRIVATE ft8codec PkgConfig::SNDFILE PkgConfig::JSONC PNG::PNG)
+target_link_libraries(zdx-hf PUBLIC zdx-reception PRIVATE ft8codec PkgConfig::SNDFILE PkgConfig::JSONC PNG::PNG ${CMAKE_DL_LIBS})
 target_compile_definitions(zdx-hf PRIVATE ZDX_HELPER_DIR="$<IF:$<BOOL:${USE_DESKTOP}>,,/usr/lib/zerodx>")
 add_library(zdx-audio STATIC src/platform/sound.cpp src/platform/voice_player.cpp)
 target_include_directories(zdx-audio PRIVATE ${miniaudio_SOURCE_DIR})

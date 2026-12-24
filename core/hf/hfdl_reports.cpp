@@ -1,3 +1,4 @@
+#include "core/wide/acars_fields.hpp"
 #include "hfdl.hpp"
 #include <json.h>
 #include <algorithm>
@@ -419,6 +420,10 @@ std::optional<Report> acars(J* msg, bool down, int64_t at) {
     field(report.text, "aircraft", *reg);
     field(report.text, "flight", call);
     if (!preview->empty()) report.text.append(": ").append(*preview);
+    const auto number = std::string(*string(msg, "msg_num", 3)) + std::string(*string(msg, "msg_num_seq", 1));
+    report.fields = acars_fields({.label = *label == "_d" ? SV("_\x7f") : *label, .aircraft = *reg, .flight = call,
+                                  .number = number, .text = *text, .mode = mode->front(),
+                                  .ack = ack->front(), .block = b, .tick = at});
     return report;
 }
 

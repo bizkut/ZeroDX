@@ -37,6 +37,7 @@ struct Report {
     int64_t tick;
     std::string protocol, text;
     std::optional<Fix> position;
+    std::vector<MessageField> fields{}; // for the message page, see Message
 };
 struct Sink {
     // Callbacks are synchronous. The image is borrowed until this call returns.

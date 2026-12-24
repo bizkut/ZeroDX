@@ -1,4 +1,6 @@
 #include "core/wide/wide.hpp"
+#include "core/wide/acars_fields.hpp"
+#include "acars_signal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,92 +11,10 @@
 
 namespace {
 using zdx::hf::Report;
-using Bytes = std::vector<uint8_t>;
-using Pcm = std::vector<int16_t>;
+using namespace acars_signal;
 
 void require(bool good, const char* why) {
     if (!good) throw std::runtime_error(why);
-}
-
-uint8_t parity(uint8_t c) {
-    unsigned ones = 0;
-    for (int i = 0; i < 7; ++i) ones += (c >> i) & 1;
-    return uint8_t(c | ((1 - (ones & 1)) << 7));
-}
-
-uint16_t bcs(std::span<const uint8_t> octets) {
-    // Long division with the unreflected polynomial, the protocol's first
-    // wire bit entering at the top. Bit reverse the resulting remainder.
-    unsigned remainder = 0;
-    auto append = [&](unsigned bit) {
-        remainder = (remainder << 1) | bit;
-        if ((remainder & 0x10000) != 0) remainder ^= 0x11021;
-    };
-    for (const auto v : octets)
-        for (unsigned i = 0; i < 8; ++i) append((v >> i) & 1);
-    for (int i = 0; i < 16; ++i) append(0);
-    unsigned wire = 0;
-    for (unsigned i = 0; i < 16; ++i) wire |= ((remainder >> (15 - i)) & 1) << i;
-    return uint16_t(wire);
-}
-
-constexpr std::string_view header = "2.N12345\x15H14";
-constexpr std::string_view payload = "M01AZZ1234TEST POSITION 12.5 -34.5\r\nCONTACT TEST";
-constexpr size_t prekey_octets = 18;
-constexpr size_t mode = prekey_octets + 5;
-
-Bytes frame(std::string_view body = payload, std::string_view hdr = header,
-            uint8_t suffix = 3, bool bad_parity = false, uint8_t start = 2) {
-    Bytes bytes(prekey_octets, 0xff);
-    for (uint8_t c : std::array<uint8_t, 5>{'+', '*', 0x16, 0x16, 0x01})
-        bytes.push_back(parity(c));
-    for (char c : hdr) bytes.push_back(parity(uint8_t(c)));
-    if (!body.empty()) {
-        bytes.push_back(parity(start));
-        for (char c : body) bytes.push_back(parity(uint8_t(c)));
-    }
-    bytes.push_back(parity(suffix));
-    if (bad_parity) bytes.at(mode + hdr.size() + 2) ^= 0x80;
-    const uint16_t crc = bcs(std::span(bytes).subspan(mode));
-    bytes.push_back(uint8_t(crc));
-    bytes.push_back(uint8_t(crc >> 8));
-    bytes.push_back(parity(0x7f));
-    return bytes;
-}
-
-struct Audio {
-    double offset = .25, ppm = 0, amplitude = 12500, noise = 0;
-    int bias = 0;
-    size_t lead = 29, tail = 0;
-};
-
-Pcm modulate(const Bytes& bytes, Audio cfg = {}) {
-    // Continuous-time synthesis per ARINC 618 §4.4.2: phase increases
-    // by pi if the bit changed, else by 2*pi. Initial slope is positive.
-    const double period = 5.0 / (1 + cfg.ppm * 1e-6);
-    const double start = double(cfg.lead) + cfg.offset;
-    const double end = start + double(bytes.size() * 8) * period;
-    const size_t length = size_t(std::ceil(end - .5)) + cfg.tail;
-    Pcm pcm;
-    pcm.reserve(length);
-    auto encoded = [&](size_t k) { return (bytes[k / 8] >> (k % 8)) & 1; };
-    uint32_t rng = 0x52f40c34;
-    for (size_t i = 0; i < length; ++i) {
-        const double p = (double(i) + .5 - start) / period;
-        double signal = 0;
-        if (p >= 0 && p < double(bytes.size() * 8)) {
-            const size_t k = size_t(p);
-            const bool prev = k == 0 || encoded(k - 1);
-            const bool now = encoded(k) != 0;
-            const double cycles = prev == now ? 1.0 : .5;
-            signal = (prev ? 1 : -1) * cfg.amplitude *
-                     std::sin(2 * std::numbers::pi * cycles * (p - double(k)));
-        }
-        rng = 1664525 * rng + 1013904223;
-        const double noise = (double(rng >> 16) / 32767.5 - 1) * cfg.noise;
-        pcm.push_back(int16_t(std::clamp(std::lround(signal + noise + cfg.bias), -32768l, 32767l)));
-    }
-    return pcm;
 }
 
 std::vector<Report> decode(std::span<const int16_t> pcm, int64_t start = 90000,
@@ -192,6 +112,54 @@ void tests(const Pcm& demo) {
             "back-to-back blocks were duplicated or lost");
 }
 
+// The value under a label; empty when it is missing.
+std::string value(const std::vector<zdx::MessageField>& fields, std::string_view label) {
+    for (auto& f : fields) if (f.label == label) return f.value;
+    return {};
+}
+void expect(std::string_view label, std::string_view text, std::initializer_list<std::pair<const char*, const char*>> wanted) {
+    const auto fields = zdx::hf::acars_fields({.label = label, .aircraft = "9M-MVL", .flight = "MH0173", .number = "M01A",
+        .text = text, .mode = '2', .ack = 0x15, .block = '4', .tick = int64_t(1797788145) * 12000});
+    for (auto [name, want] : wanted)
+        if (value(fields, name) != want)
+            throw std::runtime_error(std::string(label) + " " + name + ": \"" + value(fields, name) + "\" instead of \"" + want + "\"");
+}
+void fields(const Pcm& demo) {
+    // Through the decoder, from the checked frame.
+    const auto reports = decode(demo);
+    const auto& f = reports.at(0).fields;
+    require(value(f, "Type") == "Aircraft systems (H1)" && value(f, "Flight") == "ZZ1234" && value(f, "Aircraft") == "N12345" &&
+            value(f, "Message no.") == "M01A" && value(f, "Block") == "4" && value(f, "Text") == "TEST POSITION 12.5 -34.5\nCONTACT TEST" &&
+            value(f, "Received").empty(), "decoded frame has wrong fields");
+    // Forms received on 24 December 2026 near Kuala Lumpur.
+    expect("Q0", "", {{"Type", "Link test (Q0)"}, {"Text", "None"}, {"Received", "17:35:45 UTC"}, {"Replies to", "Nothing"},
+                      {"Direction", "Aircraft to ground"}, {"Mode", "2 (any ground station)"}});
+    expect("_\x7f", "", {{"Type", "Acknowledgement (_DEL)"}});
+    expect("80", "3C01 POSWX 0173/24 VIDP/WMKK .9M-MVL\r\n/POS N003.675E101.535", {{"Type", "Airline-defined (80)"}, {"Report", "Position and weather"},
+        {"From", "VIDP"}, {"To", "WMKK"}, {"Position", "3.675 N, 101.535 E"}});
+    expect("20", "MVTEAA24122613030173-24VIDPWMKK1345", {{"From", "VIDP"}, {"To", "WMKK"}, {"Arrival est.", "13:45 UTC"}});
+    expect("H1", "#M1BPRG/FNMAS1459/DTWMKK,32R,98,140345,3", {{"Type", "Aircraft systems, flight management computer (H1 M1)"},
+        {"Report", "Flight progress"}, {"To", "WMKK"}, {"Runway", "32R"}, {"Arrival est.", "14:03:45 UTC"}});
+    expect("16", "/P1 1318,N 4.772/E102.844, 37378, 96/P2", {{"Position", "4.772 N, 102.844 E"}});
+    expect("2P", "FM5 WADD,OMAA,132231,1954, +3.097,+101.021", {{"Position", "3.097 N, 101.021 E"}});
+    // Fixed layouts, and nothing invented from other text.
+    expect("QF", "WMKK1305WSSS", {{"Type", "Took off (QF)"}, {"From", "WMKK"}, {"To", "WSSS"}, {"Took off", "13:05 UTC"}});
+    expect("QF", "WMKK2905WSS", {{"From", "WMKK"}, {"To", ""}, {"Took off", ""}});
+    expect("H1", "#M1BPOSN38334W081123,SOMTO", {{"Position", "38.557 N, 81.205 W"}});
+    expect("10", "N95.000 E101.000 1345", {{"Position", ""}, {"Arrival est.", ""}});
+    // Text as printed by libacars 2.2.3.
+    const auto ads = zdx::hf::acars_app_fields("ADS-C message:\n Basic report:\n  Lat: 52.0401764\n  Lon: -19.8038864\n  Alt: 36004 ft\n"
+        "  Time: 3273.125 sec past hour (:54:33.125)\n  NAV unit redundancy: OK\n Meteo data:\n  Wind speed: 43.5 kt\n");
+    require(value(ads, "Position") == "52.040 N, 19.804 W" && value(ads, "Altitude") == "36004 ft" &&
+            value(ads, "Time") == "54:33 past the hour" && value(ads, "Wind speed") == "43.5 kt" &&
+            ads.front().label == "Basic report" && ads.size() == 6, "ADS-C fields");
+    const auto pilot = zdx::hf::acars_app_fields("FANS-1/A CPDLC Message:\n CPDLC Uplink Message:\n  Header:\n   Msg ID: 2\n"
+        "   Timestamp: 22:54:22\n  Message data:\n   AT [position] CONTACT [icaounitname] [frequency]\n    VHF: 123.900 MHz\n");
+    require(value(pilot, "Sent") == "22:54:22" && value(pilot, "") == "AT [position] CONTACT [icaounitname] [frequency]" &&
+            value(pilot, "VHF") == "123.900 MHz", "CPDLC fields");
+    require(zdx::hf::acars_app_fields("ADS-C message:\n -- CRC check failed\n Basic report:\n  Lat: 3.3\n").empty(), "failed CRC shown");
+}
+
 void le(std::ostream& out, uint32_t value, unsigned n) {
     for (unsigned i = 0; i < n; ++i) out.put(char((value >> (8 * i)) & 0xff));
 }
@@ -214,6 +182,7 @@ int main(int argc, char** argv) {
         require(argc <= 2, "usage: wide_acars [OUTPUT.wav]");
         const auto demo = modulate(frame());
         tests(demo);
+        fields(demo);
         if (argc == 2) wav(argv[1], demo);
         std::cout << "ACARS waveform tests passed\n";
     } catch (const std::exception& e) {

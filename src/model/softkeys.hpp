@@ -99,7 +99,11 @@ inline SoftKeys softkeys(const Model& m) {
         return {{prev,next,{"Less",'z'},{"More",'c'},back}};
     case Page::About: return {{{"Theme",'t'},{},{},{},back}};
     case Page::Help: return {{log,{"Info",'i'},hunt,setup,back}};
-    case Page::Detail: case Page::Map: return {{log,{"Info",'i'},hunt,audio,back}};
+    case Page::Detail:
+        if (m.selected < int(m.rows.size()) && !m.rows[size_t(m.selected)].fields.empty())
+            return {{{"Up",'f'},{"Down",'x'},{"Newer",'z'},{"Older",'c'},back}};
+        [[fallthrough]];
+    case Page::Map: return {{log,{"Info",'i'},hunt,audio,back}};
     case Page::Journal: return {{{"Find",'/'},{"Band",'b'},{"Mode",'m'},{"RX",'v'},{"All",'a'}}};
     case Page::Sites: return {{prev,next,log,hunt,back}};
     case Page::Report: return {{prev,next,map,{"Info",'i'},back}};

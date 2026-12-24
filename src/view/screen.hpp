@@ -33,6 +33,7 @@ private:
     void waterfall(int y,int height,int cursor);
     void listen();
     void controls();
+    void message(const Message& msg);
     void list(bool files);
     void map();
     void intelligence();

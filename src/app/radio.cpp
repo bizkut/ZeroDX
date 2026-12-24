@@ -88,7 +88,7 @@ struct Radio::Impl {
                     text += at;
                 }
                 std::lock_guard guard(mutex);
-                publish({RadioEvent::Decode, id, report.tick, {{std::move(text), 0, 0}}, {}, {}, {}, std::move(report)});
+                publish({RadioEvent::Decode, id, report.tick, {{std::move(text), 0, 0, std::move(report.fields)}}, {}, {}, {}, std::move(report)});
             };
             auto shown = steady_clock::time_point{};
             sink.image = [&](const hf::Image& image) {

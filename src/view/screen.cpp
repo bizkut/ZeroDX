@@ -389,6 +389,54 @@ void Screen::map() {
     text(7,137,308,status,p.dim,10);
 }
 
+// Labeled fields, wrapped to the value column and scrolled by line.
+void Screen::message(const Message& msg) {
+    constexpr int top = 29, pitch = 15, shown = 8, column = 92, value_width = 214, full_width = 298;
+    const auto* face = font(12);
+    auto width = [&](std::string_view s) {
+        int w = 0;
+        for (size_t i = 0; i < s.size(); ++i)
+            w += lv_font_get_glyph_width(face, uint8_t(s[i]), i + 1 < s.size() ? uint8_t(s[i + 1]) : 0);
+        return w;
+    };
+    struct Line { std::string label, value; bool wide; };
+    std::vector<Line> rows;
+    for (const auto& field : msg.fields) {
+        if (field.value.empty()) { rows.push_back({field.label, "", true}); continue; }
+        const bool wide = field.label.empty() || width(field.label) > column - 14;
+        if (wide && !field.label.empty()) rows.push_back({field.label, "", true});
+        const int limit = wide ? full_width : value_width;
+        auto label = wide ? std::string{} : field.label;
+        for (std::string_view rest = field.value; !rest.empty();) {
+            auto line = rest.substr(0, rest.find('\n'));
+            const bool newline = line.size() < rest.size();
+            size_t n = line.size();
+            while (n > 1 && width(line.substr(0, n)) > limit) --n;
+            // Break at a space when there is one, otherwise anywhere.
+            if (n < line.size())
+                if (const auto space = line.substr(0, n + 1).rfind(' '); space != line.npos && space) n = space;
+            rows.push_back({std::move(label), std::string(line.substr(0, n)), wide});
+            label.clear();
+            rest.remove_prefix(n);
+            if (n == line.size() ? newline : rest.starts_with(' ')) rest.remove_prefix(1);
+        }
+    }
+    const int last = std::max(0, int(rows.size()) - shown);
+    vm.model.detail_row = std::min(m.detail_row, last);
+    for (int i = 0; i < shown && m.detail_row + i < int(rows.size()); ++i) {
+        const auto& row = rows[size_t(m.detail_row + i)];
+        const int y = top + i * pitch;
+        if (!row.label.empty()) text(8, y, row.wide ? full_width : column - 10, row.label, row.wide ? p.accent : p.dim);
+        if (!row.value.empty()) text(row.wide ? 8 : column, y, row.wide ? full_width : value_width, row.value, p.text);
+    }
+    if (last) {
+        constexpr int track = shown * pitch - 4;
+        const int thumb = std::max(10, track * shown / int(rows.size()));
+        box(314, top, 3, track, p.panel);
+        box(314, top + (track - thumb) * m.detail_row / last, 3, thumb, p.accent);
+    }
+}
+
 void Screen::controls() {
     if (m.page == Page::Settings) {
         heading("Settings", "ZeroDX");
@@ -416,6 +464,7 @@ void Screen::controls() {
         heading("Decoded message", label(m.search.request.mode));
         if (m.selected < int(m.rows.size())) {
             const auto& msg = m.rows[m.selected];
+            if (!msg.fields.empty()) { message(msg); return; }
             text(8,32,305, std::to_string(int(msg.hz)) + " Hz  /  DT " + std::to_string(msg.dt).substr(0,5) + " s",p.accent);
             text(8,54,305,msg.text,p.text,12,92);
         }

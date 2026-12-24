@@ -78,10 +78,15 @@ constexpr int dwell_seconds(Mode mode) {
     }
 }
 
+// A labeled line of the message page.
+struct MessageField {
+    std::string label, value;
+};
 struct Message {
     std::string text;
     float hz; // Audio frequency above the USB dial, not absolute RF.
     float dt; // Seconds relative to the slot, as reported by the decoder.
+    std::vector<MessageField> fields{}; // ACARS: contents by name; empty otherwise
 };
 using Messages = std::vector<Message>;
 

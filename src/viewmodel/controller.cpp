@@ -561,6 +561,7 @@ void Controller::open(Page dest) {
     m.confirm_delete = false;
     m.dx.field = Field::None;
     if (dest != Page::Detail) m.selected = 0;
+    m.detail_row = 0;
     m.entry.clear();
     m.hint.clear();
     if (dest == Page::Receivers) { merge(); refresh(true); }
@@ -824,6 +825,12 @@ void Controller::handle(int c) {
         } else if (delta && m.page == Page::Decode) m.selected = wrap(m.selected, delta, m.rows.size());
         // Fine steps go with the narrow (+/-180 Hz) listening filter.
         else if (delta) { m.cursor = std::clamp(m.cursor + delta * (m.narrow ? 10 : 50), 200, 3800); audio(); }
+    } else if (m.page == Page::Detail) {
+        // The view limits the scroll to the end of the message.
+        if (delta && sideways) {
+            m.selected = std::clamp(m.selected + delta, 0, std::max(0, int(m.rows.size()) - 1));
+            m.detail_row = 0;
+        } else if (delta) m.detail_row = std::max(0, m.detail_row + delta);
     } else if (m.page == Page::Files) {
         if (delta) m.selected = wrap(m.selected, delta, m.files.size());
         if (c == 8 && !m.files.empty()) { m.confirm_delete = true; return; }

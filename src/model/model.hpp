@@ -88,6 +88,7 @@ struct Model {
     std::vector<CountryRow> countries; // Country page: All first, then by receivers
     int country_row = 0;
     std::string hint, entry, directory_status;
+    int detail_row = 0; // first line shown of a message with labeled fields
     int selected = 0, cursor = 1500, volume = 50, seconds = 0;
     int64_t tick = 0;
     bool muted = true, narrow = false, light = false, refreshing = false, waiting = false, confirm_delete = false;
