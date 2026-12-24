@@ -90,25 +90,40 @@ int main(int argc, char** argv) {
             if (radio.open || !radio.cancelled || radio.center != config.center_hz ||
                 radio.gain != 197 || radio.ppm != -3) throw std::runtime_error("USB configuration or cancellation failed");
         } else if (std::string_view(argv[1]) == "retune") {
-            // Two captures on one opening, each at its own frequency.
-            RtlUsb dongle("0", config);
-            for (uint32_t hz : {100000000u, 101000000u}) {
+            // Captures on one opening, each at its own frequency and rate.
+            const auto three = [&](uint32_t hz, uint32_t rate) {
+                RtlConfig c = config;
+                c.center_hz = hz;
+                c.rate = rate;
                 recording = std::ifstream(argv[2], std::ios::binary);
                 int blocks = 0;
-                dongle.receive(hz, [&](uint32_t seq, double, std::span<const IQ>) {
-                    if (seq != uint32_t(blocks)) throw std::runtime_error("sequence did not restart");
+                receive_usb("0", c, [&](uint32_t seq, double r, std::span<const IQ>) {
+                    if (seq != uint32_t(blocks) || r != rate) throw std::runtime_error("sequence or rate did not restart");
                     return ++blocks < 3;
                 });
-                if (radio.center != hz || blocks != 3) throw std::runtime_error("retune failed");
-            }
-            if (radio.opens != 1) throw std::runtime_error("reopened between captures");
+                if (radio.center != hz || radio.rate != rate || blocks != 3) throw std::runtime_error("retune failed");
+            };
+            {
+                RtlKeepOpen outer;
+                three(100000000, 1024000);
+                { RtlKeepOpen inner; three(101000000, 960000); }
+                if (radio.opens != 1 || !radio.open) throw std::runtime_error("reopened between captures");
+                RtlKeepOpen::close();
+                if (radio.open) throw std::runtime_error("idle dongle not released");
+                three(102000000, 960000);
 #ifdef rtlsdr_STATIC
-            radio.frozen = 32; // the open dongle freezes
-            std::string error;
-            try { dongle.receive(102000000, [](uint32_t, double, std::span<const IQ>) { return false; }); }
-            catch (const std::exception& e) { error = e.what(); }
-            if (error != "RTL-SDR tuner stuck: replug the dongle") throw std::runtime_error("missed a freeze between captures");
+                radio.frozen = 32; // the open dongle freezes
+                std::string error;
+                try { three(103000000, 960000); } catch (const std::exception& e) { error = e.what(); }
+                if (error != "RTL-SDR tuner stuck: replug the dongle" || radio.open)
+                    throw std::runtime_error("missed a freeze between captures");
+                radio.frozen = -1;
+                three(103000000, 960000); // replugged
 #endif
+            }
+            if (radio.open) throw std::runtime_error("left open");
+            three(104000000, 960000);
+            if (radio.open) throw std::runtime_error("kept open without being asked");
             // The FC0013 gain replaces automatic gain only, and only there.
             for (auto [tuner, gain, manual, expected] :
                  {std::tuple{RTLSDR_TUNER_FC0013, std::optional<int>{}, true, 58}, {RTLSDR_TUNER_FC0013, 197, true, 197},

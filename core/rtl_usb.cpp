@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -145,16 +146,21 @@ std::vector<std::string> rtl_devices() {
     return devices;
 }
 
-struct RtlUsb::State {
-    std::unique_ptr<rtlsdr_dev_t, decltype(&rtlsdr_close)> handle{nullptr, &rtlsdr_close};
-    double rate = 0;
-};
+namespace {
+using Dongle = std::unique_ptr<rtlsdr_dev_t, decltype(&rtlsdr_close)>;
 
-RtlUsb::~RtlUsb() = default;
+// The dongle kept open between captures, and the device string that opened it.
+std::mutex idle_mutex;
+Dongle idle{nullptr, &rtlsdr_close};
+std::string idle_device;
+thread_local int keep_open = 0;
 
-RtlUsb::RtlUsb(const std::string& device, const RtlConfig& config) : state_(std::make_unique<State>()) {
-    if (config.direct < 0 || config.direct > 2)
-        throw std::runtime_error("RTL-SDR USB direct sampling must be 0, 1 or 2");
+Dongle open_dongle(const std::string& device) {
+    {
+        std::lock_guard lock(idle_mutex);
+        if (idle && idle_device == device) return std::move(idle);
+        idle.reset();
+    }
     const auto selected = select_device(device);
     rtlsdr_dev_t* raw = nullptr;
     const int opened = rtlsdr_open(&raw, selected.index);
@@ -163,14 +169,18 @@ RtlUsb::RtlUsb(const std::string& device, const RtlConfig& config) : state_(std:
         throw std::runtime_error("Cannot open RTL-SDR USB index " + std::to_string(selected.index) +
                                  ": " + reason);
     }
-    state_->handle.reset(raw);
+    Dongle handle(raw, &rtlsdr_close);
     if (!selected.serial.empty()) {
         std::array<char, 256> serial{};
         if (rtlsdr_get_usb_strings(raw, nullptr, nullptr, serial.data()) != 0 ||
             selected.serial != serial.data())
             throw std::runtime_error("RTL-SDR USB dongle changed during selection");
     }
+    return handle;
+}
 
+// Returns the sample rate granted.
+uint32_t configure(rtlsdr_dev_t* raw, const RtlConfig& config) {
     if (rtlsdr_get_freq_correction(raw) != config.ppm)
         check(rtlsdr_set_freq_correction(raw, config.ppm), "set frequency correction");
     check(rtlsdr_set_sample_rate(raw, config.rate), "set sample rate");
@@ -188,18 +198,17 @@ RtlUsb::RtlUsb(const std::string& device, const RtlConfig& config) : state_(std:
         check(rtlsdr_set_tuner_gain_mode(raw, gain.has_value()), "set gain mode");
         if (gain) check(rtlsdr_set_tuner_gain(raw, *gain), "set gain");
     }
-    state_->rate = actual_rate;
+    return actual_rate;
 }
 
-void RtlUsb::receive(uint32_t center_hz, IqSink sink) {
-    auto* raw = state_->handle.get();
+void capture(rtlsdr_dev_t* raw, uint32_t center_hz, uint32_t rate, IqSink sink) {
 #ifdef rtlsdr_STATIC
     if (!rtlsdr_get_direct_sampling(raw)) check_tuner(raw); // it can freeze between captures
 #endif
     check(rtlsdr_set_center_freq(raw, center_hz), "tune");
     check(rtlsdr_reset_buffer(raw), "reset sample buffers");
 
-    Capture capture{raw, state_->rate, RtlBytes(std::move(sink))};
+    Capture capture{raw, double(rate), RtlBytes(std::move(sink))};
     const int result = rtlsdr_read_async(raw, Capture::receive, &capture, 8, 16384);
     // librtlsdr can return a libusb cancellation status even after a normal stop.
     if (capture.failure) std::rethrow_exception(capture.failure);
@@ -210,8 +219,26 @@ void RtlUsb::receive(uint32_t center_hz, IqSink sink) {
     }
 }
 
+} // namespace
+
+RtlKeepOpen::RtlKeepOpen() { ++keep_open; }
+RtlKeepOpen::~RtlKeepOpen() { if (!--keep_open) close(); }
+void RtlKeepOpen::close() {
+    std::lock_guard lock(idle_mutex);
+    idle.reset();
+}
+
 void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink) {
-    RtlUsb(device, config).receive(config.center_hz, std::move(sink));
+    if (config.direct < 0 || config.direct > 2)
+        throw std::runtime_error("RTL-SDR USB direct sampling must be 0, 1 or 2");
+    // A failure closes the dongle.
+    auto dongle = open_dongle(device);
+    const auto rate = configure(dongle.get(), config);
+    capture(dongle.get(), config.center_hz, rate, std::move(sink));
+    if (!keep_open) return;
+    std::lock_guard lock(idle_mutex);
+    idle = std::move(dongle);
+    idle_device = device;
 }
 
 } // namespace zdx

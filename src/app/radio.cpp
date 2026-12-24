@@ -2,6 +2,7 @@
 #include "core/session.hpp"
 #include "core/scope/scope.hpp"
 #include "core/recording.hpp"
+#include "core/rtl_usb.hpp"
 #include "core/wide/wide.hpp"
 #include "core/hf/hfdl.hpp"
 #include "src/model/model.hpp"
@@ -46,8 +47,18 @@ struct Radio::Impl {
         queue.push_back(std::move(event));
     }
     void run(std::stop_token shutdown) {
+        // Retuning, scanning and naming stations reuse an open dongle; two idle
+        // seconds release it to other applications.
+        RtlKeepOpen dongle;
+        const auto due = [&]{ return requested.has_value(); };
         std::unique_lock lock(mutex);
-        while (ready.wait(lock, shutdown, [&]{ return requested.has_value(); })) {
+        for (;;) {
+            if (!ready.wait_for(lock, shutdown, 2s, due)) {
+                lock.unlock();
+                dongle.close();
+                lock.lock();
+                if (!ready.wait(lock, shutdown, due)) return;
+            }
             if (shutdown.stop_requested()) return;
             auto job = std::move(*requested);
             requested.reset();
