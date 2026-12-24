@@ -171,9 +171,6 @@ RtlUsb::RtlUsb(const std::string& device, const RtlConfig& config) : state_(std:
             throw std::runtime_error("RTL-SDR USB dongle changed during selection");
     }
 
-#ifdef rtlsdr_STATIC
-    if (!config.direct) check_tuner(raw);
-#endif
     if (rtlsdr_get_freq_correction(raw) != config.ppm)
         check(rtlsdr_set_freq_correction(raw, config.ppm), "set frequency correction");
     check(rtlsdr_set_sample_rate(raw, config.rate), "set sample rate");
@@ -196,6 +193,9 @@ RtlUsb::RtlUsb(const std::string& device, const RtlConfig& config) : state_(std:
 
 void RtlUsb::receive(uint32_t center_hz, IqSink sink) {
     auto* raw = state_->handle.get();
+#ifdef rtlsdr_STATIC
+    if (!rtlsdr_get_direct_sampling(raw)) check_tuner(raw); // it can freeze between captures
+#endif
     check(rtlsdr_set_center_freq(raw, center_hz), "tune");
     check(rtlsdr_reset_buffer(raw), "reset sample buffers");
 

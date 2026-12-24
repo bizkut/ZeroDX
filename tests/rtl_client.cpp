@@ -102,6 +102,13 @@ int main(int argc, char** argv) {
                 if (radio.center != hz || blocks != 3) throw std::runtime_error("retune failed");
             }
             if (radio.opens != 1) throw std::runtime_error("reopened between captures");
+#ifdef rtlsdr_STATIC
+            radio.frozen = 32; // the open dongle freezes
+            std::string error;
+            try { dongle.receive(102000000, [](uint32_t, double, std::span<const IQ>) { return false; }); }
+            catch (const std::exception& e) { error = e.what(); }
+            if (error != "RTL-SDR tuner stuck: replug the dongle") throw std::runtime_error("missed a freeze between captures");
+#endif
             // The FC0013 gain replaces automatic gain only, and only there.
             for (auto [tuner, gain, manual, expected] :
                  {std::tuple{RTLSDR_TUNER_FC0013, std::optional<int>{}, true, 58}, {RTLSDR_TUNER_FC0013, 197, true, 197},
