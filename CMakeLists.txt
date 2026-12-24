@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(zerodx VERSION 0.20.22 LANGUAGES C CXX)
+project(zerodx VERSION 0.20.23 LANGUAGES C CXX)
 option(USE_DESKTOP "SDL simulator instead of Linux framebuffer" ON)
 option(ZDX_BUILD_CLI "Build the headless CLI and desktop media preview" ${USE_DESKTOP})
 set(CMAKE_CXX_STANDARD 20)

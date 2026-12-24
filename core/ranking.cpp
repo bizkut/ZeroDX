@@ -177,8 +177,7 @@ bool eligible(const Receiver& r, const Request& req) {
 bool covers(const Receiver& r, int dial, Mode mode) {
     if (const auto t = data_tuning(mode, dial)) return listen_compatible(r, *t, data_tap(mode));
     if (dial <= 0 || !tunable(r, dial, int64_t{dial} + usb_high)) return false;
-    const bool rtl = r.source == Source::Usb || r.source == Source::RtlTcp;
-    return !rtl || r.hf_verified || dial >= 30'000'000;
+    return !rtl_native_only(r) || dial >= rtl_native_low;
 }
 
 struct Observations {
@@ -234,7 +233,9 @@ std::vector<int> manual_frequencies(Mode mode) {
 
 std::vector<Candidate> rank(const Request& req, const std::vector<Receiver>& receivers,
                             const std::vector<HistoryEntry>& history, int64_t utc) {
-    const auto all = presets(req.mode);
+    // Manual-only dials follow the AUTO ones.
+    const auto all = manual_frequencies(req.mode);
+    const size_t automatic = presets(req.mode).size();
     if (all.size() > max_presets) throw std::logic_error("too many presets for one mode");
     const auto dials = req.dial ? std::span<const int>(&req.dial, 1) : std::span<const int>(all);
     const bool manual = req.dial && !req.locked.empty();
@@ -248,6 +249,12 @@ std::vector<Candidate> rank(const Request& req, const std::vector<Receiver>& rec
         Evidence* entry = nullptr;
         for (size_t i = 0; i < dials.size(); ++i) {
             if (!covers(receiver, dials[i], req.mode)) continue;
+            if (!req.dial && weak_signal(req.mode)) {
+                // An RTL-SDR without an HF path hears only 10 m and up, mostly
+                // quiet bands: AUTO uses it when chosen, and then on 6 m and 2 m too.
+                const bool native = rtl_native_only(receiver);
+                if (native ? req.locked.empty() && req.policy != Policy::LocalOnly : i >= automatic) continue;
+            }
             // Amateur dials must lie in the receiver's ITU region allocation;
             // service frequencies (NAVTEX, fax, ACARS...) are not amateur bands.
             if (!req.dial && weak_signal(req.mode) && receiver.itu_region &&

@@ -32,6 +32,12 @@ struct Receiver {
     int itu_region = 0;
     std::string device; // SpyServer deviceType, e.g. "AirspyHF+"
 };
+// RTL-SDR tuners receive from 24 MHz by themselves. Below that a saved profile
+// must declare direct sampling or an upconverter.
+constexpr int rtl_native_low = 24'000'000;
+inline bool rtl_native_only(const Receiver& r) {
+    return (r.source == Source::Usb || r.source == Source::RtlTcp) && !r.hf_verified;
+}
 constexpr int usb_high = 3100; // Kiwi audio and UsbDemod use 100..3100 Hz above the dial.
 // A restricted SpyServer allows IQ centers (the dial) only in this range;
 // dial plus audio must fit the receiver's limits.

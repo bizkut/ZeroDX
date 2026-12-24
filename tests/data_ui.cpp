@@ -107,6 +107,15 @@ int main(int argc,char** argv) try {
             display.screenshot((out/(name+(light?"-light.png":"-dark.png"))).string());
         }
     };
+    // FT8 on a dongle without an HF path, chosen with 20 m set: it starts on
+    // the bands the tuner reaches instead of refusing.
+    keys("b"); check(m.controls.mode==Mode::FT8 && m.controls.dial==14074000,"first FT8 band is not 14.074 MHz");
+    vm.open(Page::Receivers); vm.tick();
+    check(m.receivers.size()==1,"dongle not listed");
+    keys("\r");
+    check(s.active() && s.current() && s.current()->dial==24915000 && m.hint.find("24 MHz")!=std::string::npos,"FT8 did not start on the dongle");
+    until([&]{return rtl.last_center==24915000+60000;},"dongle not tuned for FT8");
+    keys("k"); vm.model.controls.locked.clear(); vm.open(Page::Home);
     // 4 Mode opens the list; pick APRS.
     keys("v"); check(m.page==Page::Modes,"Mode did not open the mode list");
     const int aprs_row=int(std::ranges::find(mode_order,Mode::APRS)-std::begin(mode_order));

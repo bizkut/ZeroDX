@@ -200,6 +200,16 @@ void Controller::start() {
     m.dx.hunter.stop();
     const auto now = Clock::now();
     auto pairs = rank(m.controls, m.receivers, store.history(utc()), utc());
+    // A dongle chosen with an HF band it cannot tune: use the bands it can.
+    const bool below = pairs.empty() && m.controls.dial && m.controls.dial < rtl_native_low &&
+        std::ranges::any_of(m.receivers, [&](const Receiver& r) {
+            return r.available && rtl_native_only(r) &&
+                   (r.id == m.controls.locked || (m.controls.locked.empty() && m.controls.policy == Policy::LocalOnly));
+        });
+    if (below) {
+        m.controls.dial = 0;
+        pairs = rank(m.controls, m.receivers, store.history(utc()), utc());
+    }
     const bool need_usb = enumerating.valid() && (pairs.empty() || m.controls.policy == Policy::PreferLocal);
     const bool allow_remote = !options.no_directory && !options.offline && m.controls.policy != Policy::LocalOnly &&
         (m.controls.locked.empty() || m.controls.locked.starts_with("spy:")) && now - refreshed >= 30s;
@@ -215,7 +225,9 @@ void Controller::start() {
     m.preview.reset();
     open(Page::Radio);
     if (m.controls.locked.empty()) skip_refused(pairs, [](const Candidate& c) { return c.receiver.id; });
+    const bool found = !pairs.empty();
     change(m.search.begin(m.controls, std::move(pairs), now));
+    if (below) notify(found ? "Dongle tunes from 24 MHz: band set to Auto" : "Dongle tunes from 24 MHz: no channel for this mode");
     if (allow_remote && m.controls.locked.empty() && m.search.active()) refresh(true);
 }
 
@@ -846,7 +858,6 @@ void Controller::handle(int c) {
         if (c == 'v') { rx.favorite = !rx.favorite; store.set("favorite:" + rx.id, rx.favorite ? "1" : "0"); }
         if (c == 13) {
             if (!rx.available) { notify("Unavailable - refresh"); return; }
-            if (!rx.hf_verified && r.dial < 30000000) { notify("Set HF path in receivers.json"); return; }
             r.locked = rx.id;
             start();
         }

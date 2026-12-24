@@ -201,6 +201,19 @@ void policy_and_limits() {
     usb.high = 60'000'000;
     require(rank({}, {usb}, {}, noon).empty(), "unverified RTL HF path entered AUTO");
     first(rank({.dial = 50'000'000}, {usb}, {}, noon), usb.id, 50'000'000, "HF verification blocked a VHF dial");
+    // Chosen, it uses the bands its tuner reaches by itself: 12, 10 and 6 m.
+    usb.low = 24'000'000;
+    for (const Request& chosen : {Request{.locked = usb.id}, Request{.policy = Policy::LocalOnly}}) {
+        const auto pairs = rank(chosen, {usb}, {}, noon);
+        require(pairs.size() == 4 && pairs[0].dial == 24'915'000 && pairs[1].dial == 28'074'000 &&
+                    pairs[2].dial == 50'313'000 && pairs[3].dial == 50'323'000,
+                "chosen RTL dongle does not start FT8 on its own bands");
+    }
+    first(rank({.dial = 28'074'000}, {usb}, {}, noon), usb.id, 28'074'000, "10 m blocked on an RTL dongle");
+    require(rank({.dial = ft8_20m, .locked = usb.id}, {usb}, {}, noon).empty(), "20 m offered without an HF path");
+    require(std::ranges::none_of(rank({.locked = spy.id}, {[] { Receiver r; r.source = Source::Spy; r.id = "spy"; r.high = 1'000'000'000; return r; }()}, {}, noon),
+                                 [](const Candidate& c) { return c.dial > 30'000'000; }), "manual bands joined AUTO");
+    usb.low = 0;
     usb.hf_verified = true;
     usb.rtl.rate = 6000;
     require(rank({.dial = ft8_20m}, {usb}, {}, noon).empty(), "insufficient IQ bandwidth entered AUTO");

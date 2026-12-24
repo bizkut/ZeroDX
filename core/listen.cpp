@@ -34,7 +34,7 @@ const char* incompatible(const Receiver& r,Tuning t,DataTap tap) {
             return "SpyServer bandwidth does not cover the full listening passband";
         return nullptr;
     case Source::Usb: case Source::RtlTcp:
-        if (!r.hf_verified && t.dial<30000000) return "RTL receiver has no verified HF coverage";
+        if (rtl_native_only(r) && t.dial<rtl_native_low) return "RTL receiver has no verified HF coverage";
         if (r.rtl.rate<10000 || r.rtl.rate>sample_rate*256) return "Incompatible RTL sample rate";
         if (t.fm() && r.rtl.rate<uint32_t(rate)) return "RTL sample rate too low for FM";
         if (r.rtl.direct<0 || r.rtl.direct>2) return "Invalid RTL direct sampling mode";
