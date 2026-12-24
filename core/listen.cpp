@@ -113,6 +113,10 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
         } else {
             auto rtl=r.rtl;
             rtl.center_hz=uint32_t(tuning.dial)+uint32_t(r.offset)+uint32_t(shift);
+            // At the 240 kS/s default the dongle's own filter cuts into a broadcast
+            // station: 8-18 dB more noise under the pilot and no RDS (five
+            // stations, FC0013). Stream 960 kS/s and filter here instead.
+            if (tuning.demod==Demod::WFM) rtl.rate=std::max(rtl.rate,960000u);
             if (r.source==Source::Usb) receive_usb(r.host,rtl,sink);
             else receive_rtl_tcp(r.host,port(1234),rtl,sink,0);
         }

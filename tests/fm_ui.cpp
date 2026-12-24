@@ -18,10 +18,13 @@ int main(int argc,char** argv) try {
     fs::create_directories(root);
     // Marine channel 16 with a 1 kHz tone at 3 kHz deviation; a broadcast
     // station with RDS (PS ZERODXFM) at 98.0 MHz, looped.
-    const auto broadcast=fm_signal::broadcast(FakeRtlTcp::rate,6);
+    constexpr int wide=960000;
+    const auto broadcast=fm_signal::broadcast(wide,6);
+    FakeRtlTcp* dongle=nullptr;
     FakeRtlTcp rtl({},[&](uint64_t n,uint32_t center)->std::complex<double> {
-        const double t=double(n)/FakeRtlTcp::rate;
+        const double t=double(n)/dongle->pace;
         if (center==98000000) {
+            if (dongle->pace!=wide) return {}; // no station in a narrow stream
             const auto x=broadcast[n%broadcast.size()];
             return {x.real(),x.imag()};
         }
@@ -29,6 +32,8 @@ int main(int argc,char** argv) try {
         if (std::abs(offset)>100000) return {};
         return std::polar(0.3,2*std::numbers::pi*offset*t+3*std::sin(2*std::numbers::pi*1000*t));
     });
+    dongle=&rtl;
+    rtl.follow=true;
     std::ofstream(root/"receivers.json")<<R"([{"source":"rtl_tcp","name":"Local RTL","host":"127.0.0.1","port":)"
         <<rtl.port<<R"(,"low":24000000,"high":1766000000,"rate":240000},
         {"source":"kiwi","name":"Kiwi","host":"kiwi.local","low":0,"high":30000000}])";

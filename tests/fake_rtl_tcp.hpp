@@ -22,6 +22,8 @@ struct FakeRtlTcp {
     static constexpr int rate=240000;
     // Stream rate; set before the first connection. Wide scans use more.
     int pace=rate;
+    // Stream at the rate the client asks for, as a dongle does.
+    bool follow=false;
     // RF Hz -> carrier amplitude (noise sigma 0.04 per component, full scale 1).
     std::map<int64_t,double> stations;
     int fd=-1, port=0;
@@ -54,6 +56,7 @@ struct FakeRtlTcp {
             if (cmd[0]==2) last_rate=value;
         }
         last_center=center;
+        if (follow && last_rate) pace=int(last_rate.load());
         std::mt19937 rng(center);
         std::normal_distribution<float> noise(0,0.04f);
         std::vector<uint8_t> block(32768);
