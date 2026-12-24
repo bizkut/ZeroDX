@@ -19,6 +19,8 @@ struct RtlConfig {
     int ppm;
     int direct;
     std::optional<int> gain_tenths;
+    // Used on an FC0013 tuner in place of automatic gain.
+    std::optional<int> fc0013_gain_tenths{};
 };
 
 // The transport delivers unsigned I then Q. A TCP segment can end between them.

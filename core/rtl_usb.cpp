@@ -97,7 +97,7 @@ std::optional<int> fc0013_calibration(rtlsdr_dev_t* dev, uint32_t hz) {
 // An FC0013 can freeze: it accepts every frequency but keeps receiving the
 // same one, until it loses power (seen on 2026-12-24; a USB reset did not
 // help). Its calibration tracks the oscillator, so 96 and 110 MHz must differ:
-// 53 and about 25 on the dongle measured, and 63 when it cannot lock.
+// 53 and 26 on the dongle measured, and 63 when it cannot lock.
 void check_tuner(rtlsdr_dev_t* dev) {
     if (rtlsdr_get_tuner_type(dev) != RTLSDR_TUNER_FC0013) return;
     const auto low = fc0013_calibration(dev, 96'000'000), high = fc0013_calibration(dev, 110'000'000);
@@ -145,7 +145,14 @@ std::vector<std::string> rtl_devices() {
     return devices;
 }
 
-void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink) {
+struct RtlUsb::State {
+    std::unique_ptr<rtlsdr_dev_t, decltype(&rtlsdr_close)> handle{nullptr, &rtlsdr_close};
+    double rate = 0;
+};
+
+RtlUsb::~RtlUsb() = default;
+
+RtlUsb::RtlUsb(const std::string& device, const RtlConfig& config) : state_(std::make_unique<State>()) {
     if (config.direct < 0 || config.direct > 2)
         throw std::runtime_error("RTL-SDR USB direct sampling must be 0, 1 or 2");
     const auto selected = select_device(device);
@@ -156,7 +163,7 @@ void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink
         throw std::runtime_error("Cannot open RTL-SDR USB index " + std::to_string(selected.index) +
                                  ": " + reason);
     }
-    const std::unique_ptr<rtlsdr_dev_t, decltype(&rtlsdr_close)> handle(raw, &rtlsdr_close);
+    state_->handle.reset(raw);
     if (!selected.serial.empty()) {
         std::array<char, 256> serial{};
         if (rtlsdr_get_usb_strings(raw, nullptr, nullptr, serial.data()) != 0 ||
@@ -179,14 +186,20 @@ void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink
     if (rtlsdr_get_direct_sampling(raw) != config.direct)
         check(rtlsdr_set_direct_sampling(raw, config.direct), "set direct sampling");
     if (!config.direct) {
-        check(rtlsdr_set_tuner_gain_mode(raw, config.gain_tenths.has_value()), "set gain mode");
-        if (config.gain_tenths)
-            check(rtlsdr_set_tuner_gain(raw, *config.gain_tenths), "set gain");
+        auto gain = config.gain_tenths;
+        if (!gain && rtlsdr_get_tuner_type(raw) == RTLSDR_TUNER_FC0013) gain = config.fc0013_gain_tenths;
+        check(rtlsdr_set_tuner_gain_mode(raw, gain.has_value()), "set gain mode");
+        if (gain) check(rtlsdr_set_tuner_gain(raw, *gain), "set gain");
     }
-    check(rtlsdr_set_center_freq(raw, config.center_hz), "tune");
+    state_->rate = actual_rate;
+}
+
+void RtlUsb::receive(uint32_t center_hz, IqSink sink) {
+    auto* raw = state_->handle.get();
+    check(rtlsdr_set_center_freq(raw, center_hz), "tune");
     check(rtlsdr_reset_buffer(raw), "reset sample buffers");
 
-    Capture capture{raw, static_cast<double>(actual_rate), RtlBytes(std::move(sink))};
+    Capture capture{raw, state_->rate, RtlBytes(std::move(sink))};
     const int result = rtlsdr_read_async(raw, Capture::receive, &capture, 8, 16384);
     // librtlsdr can return a libusb cancellation status even after a normal stop.
     if (capture.failure) std::rethrow_exception(capture.failure);
@@ -195,6 +208,10 @@ void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink
                                                         : usb_error(result);
         throw std::runtime_error("RTL-SDR USB capture ended unexpectedly: " + reason);
     }
+}
+
+void receive_usb(const std::string& device, const RtlConfig& config, IqSink sink) {
+    RtlUsb(device, config).receive(config.center_hz, std::move(sink));
 }
 
 } // namespace zdx

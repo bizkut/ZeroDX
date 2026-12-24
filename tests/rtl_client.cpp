@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <tuple>
 
 // Test-only librtlsdr boundary. Drive the production callback from a file;
 // the transport must cancel the async reader before releasing its device.
@@ -17,7 +18,8 @@ struct rtlsdr_dev {
     int direct = 0, ppm = 0, gain = 0;
     // FC0013 oscillator calibration: tracks the frequency unless frozen.
     enum rtlsdr_tuner tuner = RTLSDR_TUNER_FC0013;
-    int frozen = -1, register_reads = 0;
+    int frozen = -1, register_reads = 0, opens = 0;
+    bool manual = false;
 } radio;
 static std::ifstream recording;
 extern "C" {
@@ -28,6 +30,7 @@ int rtlsdr_get_usb_strings(rtlsdr_dev_t*, char*, char*, char* serial) { return r
 int rtlsdr_open(rtlsdr_dev_t** out, uint32_t i) {
     if (i || radio.open) return -6;
     radio.open = true;
+    ++radio.opens;
     *out = &radio;
     return 0;
 }
@@ -38,7 +41,7 @@ int rtlsdr_set_freq_correction(rtlsdr_dev_t* dev, int n) { dev->ppm = n; return 
 int rtlsdr_get_freq_correction(rtlsdr_dev_t* dev) { return dev->ppm; }
 int rtlsdr_set_direct_sampling(rtlsdr_dev_t* dev, int n) { dev->direct = n; return 0; }
 int rtlsdr_get_direct_sampling(rtlsdr_dev_t* dev) { return dev->direct; }
-int rtlsdr_set_tuner_gain_mode(rtlsdr_dev_t*, int manual) { return manual ? 0 : -1; }
+int rtlsdr_set_tuner_gain_mode(rtlsdr_dev_t* dev, int manual) { dev->manual = manual; return 0; }
 int rtlsdr_set_tuner_gain(rtlsdr_dev_t* dev, int n) { dev->gain = n; return 0; }
 int rtlsdr_set_center_freq(rtlsdr_dev_t* dev, uint32_t n) { dev->center = n; return 0; }
 enum rtlsdr_tuner rtlsdr_get_tuner_type(rtlsdr_dev_t* dev) { return dev->tuner; }
@@ -86,6 +89,33 @@ int main(int argc, char** argv) {
             receive_usb("serial:123", config, sink);
             if (radio.open || !radio.cancelled || radio.center != config.center_hz ||
                 radio.gain != 197 || radio.ppm != -3) throw std::runtime_error("USB configuration or cancellation failed");
+        } else if (std::string_view(argv[1]) == "retune") {
+            // Two captures on one opening, each at its own frequency.
+            RtlUsb dongle("0", config);
+            for (uint32_t hz : {100000000u, 101000000u}) {
+                recording = std::ifstream(argv[2], std::ios::binary);
+                int blocks = 0;
+                dongle.receive(hz, [&](uint32_t seq, double, std::span<const IQ>) {
+                    if (seq != uint32_t(blocks)) throw std::runtime_error("sequence did not restart");
+                    return ++blocks < 3;
+                });
+                if (radio.center != hz || blocks != 3) throw std::runtime_error("retune failed");
+            }
+            if (radio.opens != 1) throw std::runtime_error("reopened between captures");
+            // The FC0013 gain replaces automatic gain only, and only there.
+            for (auto [tuner, gain, manual, expected] :
+                 {std::tuple{RTLSDR_TUNER_FC0013, std::optional<int>{}, true, 58}, {RTLSDR_TUNER_FC0013, 197, true, 197},
+                  {RTLSDR_TUNER_R820T, {}, false, 0}}) {
+                RtlConfig fm = config;
+                fm.gain_tenths = gain;
+                fm.fc0013_gain_tenths = 58;
+                radio = {};
+                radio.tuner = tuner;
+                recording = std::ifstream(argv[2], std::ios::binary);
+                receive_usb("0", fm, [](uint32_t, double, std::span<const IQ>) { return false; });
+                if (radio.manual != manual || radio.gain != expected) throw std::runtime_error("wrong FC0013 gain");
+            }
+            return 0;
         } else if (std::string_view(argv[1]) == "stuck") {
 #ifdef rtlsdr_STATIC
             // A frozen FC0013 is refused before streaming, whatever its value;

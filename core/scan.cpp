@@ -178,6 +178,7 @@ void run_scan(const Receiver& r, const ScanPlan& plan, const ScanSink& sink, std
     // per connection (206 for the band, 5 minutes); 1.024 MS/s holds eight.
     const int rtl_rate = plan.bandwidth ? std::max(int(r.rtl.rate), 1'024'000) : int(r.rtl.rate);
     const int min_rate = r.source == Source::Spy ? spy_rate : kiwi ? 12000 : rtl_rate;
+    std::optional<RtlUsb> usb; // one opening for the whole scan
     ScanCapture capture = [&](int center, int rate, IqSink iq) {
         try {
             if (kiwi) {
@@ -189,8 +190,10 @@ void run_scan(const Receiver& r, const ScanPlan& plan, const ScanSink& sink, std
                 auto rtl = r.rtl;
                 rtl.center_hz = uint32_t(center) + uint32_t(r.offset);
                 rtl.rate = uint32_t(rate);
-                if (r.source == Source::Usb) receive_usb(r.host, rtl, iq);
-                else receive_rtl_tcp(r.host, port(1234), rtl, iq, 0);
+                if (r.source == Source::Usb) {
+                    if (!usb) usb.emplace(r.host, rtl);
+                    usb->receive(rtl.center_hz, iq);
+                } else receive_rtl_tcp(r.host, port(1234), rtl, iq, 0);
             }
         } catch (const TransportCancelled&) {
             if (!stop.stop_requested()) throw;

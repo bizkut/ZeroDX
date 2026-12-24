@@ -117,7 +117,12 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
             auto rtl=r.rtl;
             rtl.center_hz=uint32_t(tuning.dial)+uint32_t(r.offset)+uint32_t(shift);
             // Room for a broadcast station 250 kHz beside the center.
-            if (tuning.demod==Demod::WFM) rtl.rate=std::max(rtl.rate,960000u);
+            // On 11 stations, strong and weak, an FC0013 decoded as much RDS or
+            // more at 5.8 dB than with automatic gain.
+            if (tuning.demod==Demod::WFM) {
+                rtl.rate=std::max(rtl.rate,960000u);
+                rtl.fc0013_gain_tenths=58;
+            }
             if (r.source==Source::Usb) receive_usb(r.host,rtl,sink);
             else receive_rtl_tcp(r.host,port(1234),rtl,sink,0);
         }

@@ -33,14 +33,17 @@ void receive_rtl_tcp(const std::string& host, int port, const RtlConfig& config,
             auto gains = be32(header.data() + 8);
             std::cerr << "rtl_tcp tuner=" << be32(header.data() + 4) << " gains=" << gains
                       << "; tuning requested, protocol has no acknowledgement\n";
-            if (!gains && config.gain_tenths)
+            constexpr uint32_t fc0013 = 3;
+            auto gain = config.gain_tenths;
+            if (!gain && gains && be32(header.data() + 4) == fc0013) gain = config.fc0013_gain_tenths;
+            if (!gains && gain)
                 throw std::runtime_error("rtl_tcp tuner reports no manual gains");
             set(tcp, 0x02, config.rate);
             set(tcp, 0x05, config.ppm);
             set(tcp, 0x09, config.direct);
             if (!config.direct) {
-                set(tcp, 0x03, config.gain_tenths.has_value());
-                if (config.gain_tenths) set(tcp, 0x04, *config.gain_tenths);
+                set(tcp, 0x03, gain.has_value());
+                if (gain) set(tcp, 0x04, *gain);
             }
             set(tcp, 0x01, config.center_hz);
             // Start a new byte-pair assembler on reconnect. Drop the first

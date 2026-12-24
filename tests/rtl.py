@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert usb.returncode == 0 and usb.stdout.strip() == expected, usb
     stuck = subprocess.run([client, 'stuck', path], capture_output=True, text=True)
     assert stuck.returncode == 0, stuck
+    retune = subprocess.run([client, 'retune', path], capture_output=True, text=True)
+    assert retune.returncode == 0, retune
 
     for bad in [False, True]:
         with socket.socket() as server:
