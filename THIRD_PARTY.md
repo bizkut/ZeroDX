@@ -31,7 +31,7 @@ does not decode TETRA; that object is not linked into the program.
 | Component | Use | License |
 | --- | --- | --- |
 | [dumphfdl 1.7.0](https://github.com/szpajder/dumphfdl) | HFDL decoding | GPL-3.0 |
-| [libacars 2.2.3](https://github.com/szpajder/libacars) | ACARS/ADS-C/CPDLC in HFDL | MIT |
+| [libacars 2.2.3](https://github.com/szpajder/libacars) | ACARS/ADS-C/CPDLC in HFDL and on the ACARS message page | MIT |
 | [liquid-dsp 1.7.0](https://github.com/jgaeddert/liquid-dsp) (Debian `libliquid1`) | DSP for dumphfdl | MIT |
 | [libfec](https://github.com/quiet/libfec) (Debian `libfec0`) | FEC for liquid-dsp | LGPL-2.1 |
 
