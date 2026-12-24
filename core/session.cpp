@@ -214,7 +214,10 @@ private:
             });
             return;
         }
-        UsbDemod demod([this](auto seq, auto tick, auto pcm) { return push(seq, sample_rate, tick, pcm); });
+        // HFDL takes IQ centered on the dial.
+        const bool rtl_source = receiver.source == Source::Usb || receiver.source == Source::RtlTcp;
+        const int shift = rtl_source && !hooks_.iq ? rtl_shift(receiver.rtl.rate) : 0;
+        UsbDemod demod([this](auto seq, auto tick, auto pcm) { return push(seq, sample_rate, tick, pcm); }, shift);
         // A KiwiSDR's trusted GPS time of a packet replaces the arrival estimate.
         std::optional<std::pair<uint32_t, int64_t>> gps;
         auto iq_sink = [this, &demod, &gps](auto seq, auto rate, auto iq) {
@@ -232,7 +235,7 @@ private:
             receive_spy(host, port(5555), dial, iq_sink, 12000, false, hooks_.window);
         } else {
             auto rtl = receiver.rtl;
-            const auto tuned = int64_t(dial) + receiver.offset;
+            const auto tuned = int64_t(dial) + receiver.offset + shift;
             if (tuned <= 0 || tuned > std::numeric_limits<uint32_t>::max())
                 throw std::invalid_argument("RTL tuner frequency out of range");
             rtl.center_hz = static_cast<uint32_t>(tuned);

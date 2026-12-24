@@ -12,7 +12,7 @@ public:
     void finish();
     void reset();
 protected:
-    explicit IqChannel(UsbDemod::Sink output) : sink(std::move(output)) {}
+    explicit IqChannel(UsbDemod::Sink output,int shift_hz=0) : sink(std::move(output)),shift(shift_hz) {}
     ~IqChannel()=default;
     static constexpr int delay=120;
     using Taps=std::array<IQ,2*delay+1>;
@@ -28,12 +28,16 @@ private:
     virtual void reset_detector() {}
     bool emit(size_t n);
     bool convert(bool final);
+    void rotate(std::span<IQ> iq);
     static constexpr size_t block_size=4096;
     UsbDemod::Sink sink;
     std::optional<uint32_t> expected;
     uint32_t sequence=0;
     int64_t tick=0;
     double rate=0;
+    // The dial lies shift Hz below the IQ center; the oscillator brings it to zero.
+    const int shift;
+    std::complex<double> oscillator{1,0},step{1,0};
     std::unique_ptr<SRC_STATE,decltype(&src_delete)> src{nullptr,src_delete};
     std::array<IQ,block_size> input;
     size_t filled=0;

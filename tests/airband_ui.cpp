@@ -60,11 +60,11 @@ int main(int argc,char** argv) try {
     check(v.panel==ListenView::Panel::Main && v.preset.tuning.dial==118500000 && v.preset.tuning.demod==Demod::AM,"tower not tuned");
     check(v.label=="WMKK TWR" && v.pinned.find(std::to_string(near.port))!=std::string::npos,"nearest receiver not pinned");
     until([&]{return v.state==ListenView::State::Live;},"no tower audio");
-    check(near.last_center==118500000 && far.connections==0,"far receiver used or wrong RF");
+    check(near.last_center==118560000 && far.connections==0,"far receiver used or wrong RF");
     shot("air-listen");
     keys("6");
     check(v.preset.tuning.dial==132008333 && v.label=="WMKK A/D","Next did not tune the 8.33 kHz carrier");
-    until([&]{return v.state==ListenView::State::Live && near.last_center==132008333;},"no approach audio");
+    until([&]{return v.state==ListenView::State::Live && near.last_center==132068333;},"no approach audio");
     // Manual tuning leaves the airport card and its receiver pin.
     keys("c"); check(v.label.empty() && v.pinned.empty() && v.preset.tuning.dial==132025000,"manual step kept the pin");
     keys("8"); check(v.state==ListenView::State::Setup,"stop");

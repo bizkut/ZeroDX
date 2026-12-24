@@ -79,7 +79,7 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
     // SpyServer tunes digitally itself.
     const bool rtl=r.source==Source::Usb || r.source==Source::RtlTcp;
     const int shift=rtl && tuning.demod==Demod::NFM?int(std::min<uint32_t>(r.rtl.rate/4,100000)):
-                    rtl && tuning.demod==Demod::WFM?250000:0;
+                    rtl && tuning.demod==Demod::WFM?250000:rtl?rtl_shift(r.rtl.rate):0;
     std::optional<uint32_t> next,next_data;
     ListenOptions options{hooks.status,r.itu_region,squelch,shift,hooks.data?tap:DataTap::None,{}};
     if (options.tap!=DataTap::None)

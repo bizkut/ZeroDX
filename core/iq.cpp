@@ -64,6 +64,15 @@ void IqChannel::reset() {
     reset_detector();
 }
 
+void IqChannel::rotate(std::span<IQ> iq) {
+    if (!shift) return;
+    for (auto& s:iq) {
+        s*=IQ(oscillator);
+        oscillator*=step;
+    }
+    oscillator/=std::abs(oscillator);
+}
+
 bool IqChannel::emit(size_t n) {
     const auto skip=std::min(n,discard);
     discard-=skip;
@@ -97,10 +106,13 @@ bool IqChannel::convert(bool final) {
 bool IqChannel::push(uint32_t seq,double input_rate,int64_t first_tick,std::span<const IQ> iq) {
     if (!std::isfinite(input_rate) || input_rate<10000 || input_rate>sample_rate*256)
         throw std::invalid_argument("IQ rate outside 10 kHz..3.072 MHz");
+    if (std::abs(shift)>=input_rate/2) throw std::invalid_argument("Tuning offset beyond the IQ bandwidth");
     if (expected && (*expected!=seq || rate!=input_rate)) reset();
     if (!expected) {
         tick=first_tick;
         rate=input_rate;
+        oscillator={1,0};
+        step=std::polar(1.0,2*std::numbers::pi*shift/rate);
         if (rate!=sample_rate) {
             int error=0;
             src.reset(src_new(SRC_SINC_FASTEST,2,&error));
@@ -114,9 +126,11 @@ bool IqChannel::push(uint32_t seq,double input_rate,int64_t first_tick,std::span
         if (src) {
             // Retain the last block until more input arrives or EOF flushes it.
             std::copy_n(iq.data(),n,input.data()+filled);
+            rotate({input.data()+filled,n});
             filled+=n;
         } else {
             std::copy_n(iq.data(),n,filtered.data()+2*delay);
+            rotate({filtered.data()+2*delay,n});
             if (!emit(n)) return false;
         }
         iq=iq.subspan(n);
@@ -136,7 +150,7 @@ void IqChannel::finish() {
 }
 
 struct UsbDemod::State final : IqChannel {
-    explicit State(Sink output) : IqChannel(std::move(output)) {}
+    State(Sink output,int shift_hz) : IqChannel(std::move(output),shift_hz) {}
     void detect(const IQ* samples,std::span<int16_t> output) override {
         static const auto taps=bandpass(100,3100);
         for (auto& pcm:output) {
@@ -146,7 +160,7 @@ struct UsbDemod::State final : IqChannel {
     }
 };
 
-UsbDemod::UsbDemod(Sink output) : state_(std::make_unique<State>(std::move(output))) {}
+UsbDemod::UsbDemod(Sink output,int shift_hz) : state_(std::make_unique<State>(std::move(output),shift_hz)) {}
 UsbDemod::~UsbDemod() = default;
 void UsbDemod::reset() { state_->reset(); }
 bool UsbDemod::push(uint32_t seq,double rate,int64_t tick,std::span<const IQ> iq) {

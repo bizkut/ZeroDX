@@ -160,13 +160,13 @@ int main(int argc, char** argv) try {
             save("hunter");keys("a");save("alerts");keys("\033\033");
         }
         keys("y8");
-        auto first=receive(listener.fd,14074000);
+        auto first=receive(listener.fd,14074000+60000);
         check(dx.hunter.active() && m.search.fixed(),"hunter did not start locked");
         auto generation=m.search.generation;
         keys("j");ready();keys("\033");
         check(dx.log.total==4 && m.search.generation==generation,"browsing disturbed active hunt");
         keys("n"); released(first.fd);
-        auto second=receive(listener.fd,7074000);
+        auto second=receive(listener.fd,7074000+60000);
         keys("k");released(second.fd);
         check(!dx.hunter.active() && !m.search.active(),"hunter kept scanning after stop");
         vm.key(1005);

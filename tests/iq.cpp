@@ -8,20 +8,22 @@
 using namespace zdx;
 
 namespace {
-std::vector<int16_t> tones(int rate, size_t chunk) {
+std::vector<int16_t> tones(int rate, size_t chunk, int shift = 0) {
     // An upper-sideband tone, lower-sideband image and aliasing interferer.
     std::vector<IQ> signal(rate);
     for (int n = 0; n < rate; ++n) {
         float phase = float(2 * std::numbers::pi * (n % (rate / 100)) / (rate / 100));
         signal[n] = std::polar(.25f, phase * 10) + std::polar(.5f, phase * -18);
         if (rate > 30000) signal[n] += std::polar(.2f, phase * 144);
+        // Tuned above the dial, with a DC spike on the center.
+        if (shift) signal[n] = signal[n] * std::polar(1.f, float(-2 * std::numbers::pi * (int64_t(shift) * n % rate) / rate)) + .3f;
     }
     std::vector<int16_t> output;
     UsbDemod demod([&](uint32_t, int64_t tick, std::span<const int16_t> block) {
         if (tick != 72000 + int64_t(output.size())) throw std::runtime_error("shifted IQ sample clock");
         output.insert(output.end(), block.begin(), block.end());
         return true;
-    });
+    }, shift);
     uint32_t seq = 0;
     for (size_t i = 0; i < signal.size(); i += chunk)
         demod.push(seq++, rate, 72000 + i, std::span(signal).subspan(i, std::min(chunk, signal.size()-i)));
@@ -39,6 +41,7 @@ int main() {
     for (int rate : {12000, 19200, 240000, 1024000}) {
         if (tones(rate, 513) != tones(rate, 16384)) throw std::runtime_error("chunk-dependent IQ");
     }
+    if (tones(240000, 513, 60000) != tones(240000, 16384, 60000)) throw std::runtime_error("chunk-dependent shift");
     std::array<IQ, 1024> data{};
     data.back() = IQ(1, 1);
     uint32_t previous = 0;

@@ -23,6 +23,10 @@ struct RtlConfig {
     std::optional<int> fc0013_gain_tenths{};
 };
 
+// How far above a narrow channel to tune an RTL-SDR, which receives badly on its
+// center: on an FC0013, ACARS there decoded 0 messages in 6 minutes and 9 beside it.
+constexpr int rtl_shift(uint32_t rate) { return rate < 48000 ? 0 : rate < 400000 ? int(rate / 4) : 100000; }
+
 // The transport delivers unsigned I then Q. A TCP segment can end between them.
 class RtlBytes {
 public:
@@ -41,7 +45,8 @@ private:
 class UsbDemod {
 public:
     using Sink = std::function<bool(uint32_t seq, int64_t tick, std::span<const int16_t> pcm)>;
-    explicit UsbDemod(Sink sink);
+    // shift_hz: the dial lies this far below the IQ center.
+    explicit UsbDemod(Sink sink, int shift_hz = 0);
     ~UsbDemod();
     bool push(uint32_t seq, double rate, int64_t first_tick, std::span<const IQ> iq);
     void finish();

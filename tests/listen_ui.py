@@ -23,7 +23,8 @@ def iq(rate, am, cu8=False):
         if am:
             return 0.42 + 0.20 * math.cos(900 * a)
         return 0.3 * (cmath.exp(1000j * a) + cmath.exp(-1700j * a))
-    values = (sample(n) for n in range(rate // 100))
+    # rtl_tcp is tuned a quarter of its rate above the dial.
+    values = (sample(n) * ((-1j) ** (n % 4) if cu8 else 1) for n in range(rate // 100))
     parts = (x for value in values for x in (value.real, value.imag))
     if cu8:
         return bytes(round(127.5 + 128 * x) for x in parts)
@@ -51,7 +52,7 @@ def spy(conn, stream, index):
 
 def rtl(conn, stream):
     conn.sendall(b'RTL0' + struct.pack('!II', 5, 29))
-    for key, value in [(2, 240000), (5, 0), (9, 0), (3, 0), (1, 131070000)]:
+    for key, value in [(2, 240000), (5, 0), (9, 0), (3, 0), (1, 131130000)]:
         assert struct.unpack('!BI', stream.read(5)) == (key, value)
     conn.sendall(bytes(120000))
     block = iq(240000, True, True) * 5

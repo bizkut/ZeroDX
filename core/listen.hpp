@@ -31,6 +31,9 @@ inline constexpr bool synchronous(Demod d) { return d==Demod::SAM || d==Demod::S
 std::optional<std::pair<int,int>> demod_range(Demod, int dial);
 // Demodulators offered at dial, in cycling order.
 std::vector<Demod> demods_at(int dial);
+// ACARS uses 2.4 kHz sidebands; this also passes them from a receiver 1.3 kHz
+// off frequency (10 ppm). Not offered for listening.
+inline constexpr int acars_cut=4500;
 struct Tuning {
     Demod demod=Demod::AM;
     int dial=6070000; // original RF in Hz
@@ -56,6 +59,7 @@ struct Tuning {
     int channel_rate() const { return demod==Demod::NFM?24000:demod==Demod::WFM?240000:12000; }
     bool valid() const {
         if (!demod_range(demod,dial)) return false;
+        if (demod==Demod::AM && cut==acars_cut) return true;
         for (int value:cuts()) if (value==cut) return true;
         return false;
     }
@@ -75,7 +79,7 @@ struct ListenOptions {
     ListenStatus status;                      // "SQ:1"/"SQ:0", "PI:ABCD PS:NAME", SAM "LK:1"/"LK:0" (carrier lock)
     int itu_region = 0;                       // WFM de-emphasis: 75 us in Region 2, else 50 us
     const std::atomic<bool>* squelch = nullptr; // NFM squelch gates audio while true (always when null)
-    int shift_hz = 0;                         // FM only: the dial lies this far below the IQ center
+    int shift_hz = 0;                         // the dial lies this far below the IQ center
     DataTap tap = DataTap::None;              // NFM only
     UsbDemod::Sink data;                      // tap output; a new sequence run starts a segment
 };
@@ -102,7 +106,7 @@ bool listen_compatible(const Receiver&,Tuning,DataTap=DataTap::None);
 // tap, ACARS as airband AM. Other modes have no listening tuning.
 inline std::optional<Tuning> data_tuning(Mode mode,int dial) {
     if (mode==Mode::APRS) return Tuning{Demod::NFM,dial,16000};
-    if (mode==Mode::ACARS) return Tuning{Demod::AM,dial,4000};
+    if (mode==Mode::ACARS) return Tuning{Demod::AM,dial,acars_cut};
     return std::nullopt;
 }
 inline DataTap data_tap(Mode mode) { return mode==Mode::APRS?DataTap::Flat12:DataTap::None; }

@@ -134,7 +134,7 @@ void tune(const Socket& peer, int frequency, bool fragmented = false) {
         peer.send(header);
     }
     const std::array<std::pair<uint8_t, uint32_t>, 6> commands{{
-        {2, rate}, {5, uint32_t(-3)}, {9, 0}, {3, 1}, {4, 197}, {1, uint32_t(frequency + offset)}
+        {2, rate}, {5, uint32_t(-3)}, {9, 0}, {3, 1}, {4, 197}, {1, uint32_t(frequency + offset + rtl_shift(rate))}
     }};
     for (auto [command, value] : commands) {
         std::array<uint8_t, 5> actual{};
@@ -162,7 +162,13 @@ std::vector<uint8_t> waveform(const char* path) {
     std::vector<uint8_t> iq(slot * bytes_per_tick, 128);
     for (size_t i = 0; i < pcm.size(); ++i) {
         const auto amplitude = uint8_t((uint16_t(pcm[i]) >> 8) ^ 128);
-        for (size_t j = 0; j < bytes_per_tick; j += 2) iq[i * bytes_per_tick + j] = amplitude;
+        // The dial lies a quarter of the rate below the center: a quarter turn
+        // back per sample, I, -Q, -I, Q.
+        static_assert(rtl_shift(rate) * 4 == rate && bytes_per_tick % 8 == 0);
+        for (size_t j = 0; j < bytes_per_tick; j += 2) {
+            const auto turn = j / 2 % 4;
+            iq[i * bytes_per_tick + j + turn % 2] = turn == 0 || turn == 3 ? amplitude : uint8_t(255 - amplitude);
+        }
     }
     return iq;
 }

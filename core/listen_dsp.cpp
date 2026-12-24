@@ -136,8 +136,8 @@ struct CarrierPll {
 } // namespace
 
 struct ListenDemod::State final : detail::IqChannel {
-    State(Tuning t, UsbDemod::Sink output, ListenStatus status)
-        : IqChannel(std::move(output)), demod(t.demod), status(std::move(status)),
+    State(Tuning t, UsbDemod::Sink output, ListenStatus status, int shift_hz)
+        : IqChannel(std::move(output), shift_hz), demod(t.demod), status(std::move(status)),
           taps(bandpass(t.demod==Demod::USB?t.low():-t.cut,
                         t.demod==Demod::LSB?-t.low():t.cut)),
           side(bandpass(t.demod==Demod::SAML?-t.cut:t.low(), t.demod==Demod::SAML?-t.low():t.cut)) {
@@ -521,10 +521,9 @@ int default_cut(Demod demod) {
 
 ListenDemod::ListenDemod(Tuning tuning,UsbDemod::Sink sink,ListenOptions options) {
     if (!tuning.valid()) throw std::invalid_argument("Invalid listening tuning");
-    if ((options.shift_hz || options.tap!=DataTap::None) && !tuning.fm())
-        throw std::invalid_argument("Tuning offset and data tap apply to FM only");
+    if (options.tap!=DataTap::None && !tuning.fm()) throw std::invalid_argument("Data tap applies to FM only");
     if (tuning.fm()) fm=std::make_unique<Fm>(tuning,std::move(sink),std::move(options));
-    else state=std::make_unique<State>(tuning,std::move(sink),std::move(options.status));
+    else state=std::make_unique<State>(tuning,std::move(sink),std::move(options.status),options.shift_hz);
 }
 ListenDemod::~ListenDemod()=default;
 bool ListenDemod::push(uint32_t seq,double rate,int64_t tick,std::span<const IQ> samples) {
