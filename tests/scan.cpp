@@ -1,4 +1,5 @@
 #include "core/scan.hpp"
+#include "fake_rtl_tcp.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -162,6 +163,31 @@ void stops() {
 }
 }
 
+// An RTL-SDR profile at the default 240 kS/s: a channel-power scan streams wide
+// enough to share each connection among channels instead of one per station.
+void rtl_width() {
+    FakeRtlTcp rtl({{90000000, 0.5}});
+    rtl.pace = 1024000;
+    Receiver r;
+    r.source = Source::RtlTcp;
+    r.host = "127.0.0.1";
+    r.port = rtl.port;
+    r.rtl.rate = 240000;
+    ScanPlan plan;
+    for (int hz = 89000000; hz <= 91000000; hz += 100000) plan.channels.push_back(hz);
+    plan.step = plan.bandwidth = 100000;
+    plan.settle_ms = plan.measure_ms = 100;
+    ScanLevel best{0, -100};
+    size_t seen = 0;
+    run_scan(r, plan, [&](std::span<const ScanLevel> levels) {
+        for (const auto& level : levels) { ++seen; if (level.db > best.db) best = level; }
+        return true;
+    }, {});
+    require(seen == plan.channels.size() && best.hz == 90000000, "wide RTL scan missed the station");
+    require(rtl.last_rate == 1024000 && rtl.connections <= 4,
+            "RTL scan used " + std::to_string(rtl.connections) + " connections at " + std::to_string(rtl.last_rate) + " S/s");
+}
+
 int main(int argc, char** argv) try {
     const bool print = argc > 1 && std::string(argv[1]) == "--stats";
     // Gaussian noise across 3240 channels stays below 3 dB; keep 3 dB margin.
@@ -170,6 +196,7 @@ int main(int argc, char** argv) try {
     band();
     windows();
     stops();
+    rtl_width();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

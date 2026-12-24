@@ -174,7 +174,10 @@ void run_scan(const Receiver& r, const ScanPlan& plan, const ScanSink& sink, std
     // Channel-power scans (VHF/UHF) ask for 1 MS/s, or what the server streams.
     const int spy_rate = plan.bandwidth ? int(r.bandwidth > 0 ? std::min<int64_t>(1'000'000, r.bandwidth) : 1'000'000)
                          : r.bandwidth > 0 && r.bandwidth < 96000 ? (r.bandwidth < 48000 ? 12000 : 48000) : 96000;
-    const int min_rate = r.source == Source::Spy ? spy_rate : kiwi ? 12000 : int(r.rtl.rate);
+    // Channel power on an RTL-SDR: its 240 kS/s default holds one FM channel
+    // per connection (206 for the band, 5 minutes); 1.024 MS/s holds eight.
+    const int rtl_rate = plan.bandwidth ? std::max(int(r.rtl.rate), 1'024'000) : int(r.rtl.rate);
+    const int min_rate = r.source == Source::Spy ? spy_rate : kiwi ? 12000 : rtl_rate;
     ScanCapture capture = [&](int center, int rate, IqSink iq) {
         try {
             if (kiwi) {
@@ -185,6 +188,7 @@ void run_scan(const Receiver& r, const ScanPlan& plan, const ScanSink& sink, std
             } else {
                 auto rtl = r.rtl;
                 rtl.center_hz = uint32_t(center) + uint32_t(r.offset);
+                rtl.rate = uint32_t(rate);
                 if (r.source == Source::Usb) receive_usb(r.host, rtl, iq);
                 else receive_rtl_tcp(r.host, port(1234), rtl, iq, 0);
             }

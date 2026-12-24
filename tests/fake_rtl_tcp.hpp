@@ -26,7 +26,7 @@ struct FakeRtlTcp {
     std::map<int64_t,double> stations;
     int fd=-1, port=0;
     std::atomic<int> connections{0};
-    std::atomic<uint32_t> last_center{0};
+    std::atomic<uint32_t> last_center{0}, last_rate{0};
     std::atomic<bool> done{false};
     // Optional extra signal: sample n of the stream (from 0 per connection)
     // and the requested center frequency in Hz.
@@ -48,8 +48,11 @@ struct FakeRtlTcp {
         const uint8_t header[12]{'R','T','L','0',0,0,0,5,0,0,0,0};
         send(c,header,sizeof header,MSG_NOSIGNAL);
         uint32_t center=0;
-        for (uint8_t cmd[5]; !center && recv(c,cmd,5,MSG_WAITALL)==5;)
-            if (cmd[0]==1) center=uint32_t(cmd[1])<<24|uint32_t(cmd[2])<<16|uint32_t(cmd[3])<<8|cmd[4];
+        for (uint8_t cmd[5]; !center && recv(c,cmd,5,MSG_WAITALL)==5;) {
+            const uint32_t value=uint32_t(cmd[1])<<24|uint32_t(cmd[2])<<16|uint32_t(cmd[3])<<8|cmd[4];
+            if (cmd[0]==1) center=value;
+            if (cmd[0]==2) last_rate=value;
+        }
         last_center=center;
         std::mt19937 rng(center);
         std::normal_distribution<float> noise(0,0.04f);
