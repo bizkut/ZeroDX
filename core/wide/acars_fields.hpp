@@ -13,6 +13,7 @@ struct AcarsMessage {
     std::string_view text;     // after the message number and flight, line breaks kept
     char mode = 0, ack = 0, block = 0;
     bool down = true;
+    std::optional<int> repaired{}; // wrong bits corrected, when the receiver counts them
     std::optional<int64_t> tick{}; // 12 kHz UTC clock, when known
 };
 // Labeled contents for the message page: what it is, who sent it, what its

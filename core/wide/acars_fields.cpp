@@ -233,6 +233,8 @@ Fields acars_app_fields(SV decoded) {
 Fields acars_fields(const AcarsMessage& m) {
     static const Libacars library;
     Fields f;
+    if (m.repaired.value_or(0))
+        f.push_back({"Repaired", *m.repaired == 1 ? "1 wrong bit corrected" : "2 wrong bits corrected"});
     f.push_back({"Type", type(m)});
     if (!m.flight.empty()) f.push_back({"Flight", std::string(m.flight)});
     if (!m.aircraft.empty()) f.push_back({"Aircraft", std::string(m.aircraft)});
@@ -251,6 +253,7 @@ Fields acars_fields(const AcarsMessage& m) {
     text.erase(text.find_last_not_of(" \n") + 1);
     f.push_back({"Text", text.empty() ? "None" : text});
 
+    if (m.repaired == 0) f.push_back({"Check", "CRC and parity correct"});
     f.push_back({"Direction", m.down ? "Aircraft to ground" : "Ground to aircraft"});
     if (!m.number.empty()) f.push_back({"Message no.", std::string(m.number)});
     if (m.block > ' ') f.push_back({"Block", std::string(1, m.block)});

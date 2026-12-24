@@ -20,6 +20,7 @@ ZeroDX never transmits.
   - SSTV and WeatherFax pictures, saved as PNG.
   - APRS, VHF ACARS and HFDL (aircraft over HF, with the bundled dumphfdl).
     Enter on an ACARS message shows its contents by name: flight, aircraft, route, position, times and link details.
+    Messages with one or two corrected bits are marked *Repaired*.
 - **Listen:** AM, synchronous AM, USB, LSB, NFM and broadcast FM with RDS, on banks for broadcast, airband, marine, PMR446, 2 m/70 cm,
   NOAA weather, CB, LW/NDB and more, plus five memories.
   - Airport lookup tunes an airport's frequencies.
@@ -42,7 +43,7 @@ them. Thresholds and live results are documented in [PLAN.md](PLAN.md).
 [releases](https://github.com/bizkut/ZeroDX/releases) and install it on the Cardputer:
 
 ```bash
-sudo apt install ./ZeroDX_0.20.24_rev1_arm64.deb
+sudo apt install ./ZeroDX_0.20.25_rev1_arm64.deb
 ```
 
 The app appears in the launcher. Settings and logs live in `~/.config/zerodx`.

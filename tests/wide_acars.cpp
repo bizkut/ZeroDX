@@ -67,7 +67,7 @@ void tests(const Pcm& demo) {
     require(no_text.size() == 1 && no_text[0].text == "Label _DEL aircraft=N12345", "no-text uplink lost");
 
     auto bad = frame();
-    bad[bad.size() - 2] ^= 4;
+    bad[bad.size() - 2] ^= 5;
     negative(bad, "wrong BCS accepted");
     bad = frame(); bad.back() = parity(0x7e);
     negative(bad, "wrong BCS suffix accepted");
@@ -97,8 +97,13 @@ void tests(const Pcm& demo) {
     truncated = demo;
     truncated.resize(truncated.size() - 5);
     require(decode(truncated).empty(), "missing final DEL bit became a report at EOF");
+    // The BCS has already matched when only the last bit of DEL is weak.
     truncated.resize(truncated.size() + 100);
-    require(decode(truncated).empty(), "silence completed a truncated byte");
+    require(decode(truncated).size() == 1, "weak last bit lost a checked message");
+    truncated = demo;
+    truncated.resize(truncated.size() - 80);
+    truncated.resize(truncated.size() + 100);
+    require(decode(truncated).empty(), "silence completed a truncated BCS");
     require(decode(demo, 90000, demo.size() / 2).empty(), "frame emitted across a timestamp discontinuity");
     truncated.insert(truncated.end(), demo.begin(), demo.end());
     auto reports = decode(truncated);
@@ -160,6 +165,41 @@ void fields(const Pcm& demo) {
     require(zdx::hf::acars_app_fields("ADS-C message:\n -- CRC check failed\n Basic report:\n  Lat: 3.3\n").empty(), "failed CRC shown");
 }
 
+// At most two wrong bits, each pointed at by parity or alone in the BCS.
+void repairs() {
+    const std::string intact = "Label H1 aircraft=N12345 flight=ZZ1234: TEST POSITION 12.5 -34.5 CONTACT TEST";
+    const size_t text = mode + header.size() + 1 + 10, checksum = frame().size() - 3;
+    auto damaged = [&](std::initializer_list<std::pair<size_t, unsigned>> flips) {
+        auto bytes = frame();
+        for (auto [at, bit] : flips) bytes.at(at) ^= uint8_t(1u << bit);
+        return decode(modulate(bytes, {.tail = 100}));
+    };
+    auto fixed = [&](std::initializer_list<std::pair<size_t, unsigned>> flips, const char* bits, const char* why) {
+        const auto reports = damaged(flips);
+        require(reports.size() == 1 && reports[0].text == "Repaired: " + intact && value(reports[0].fields, "Repaired") == bits &&
+                value(reports[0].fields, "Check").empty(), why);
+    };
+    for (unsigned bit = 0; bit < 8; ++bit) {
+        fixed({{text + 3, bit}}, "1 wrong bit corrected", "one wrong text bit not repaired");
+        fixed({{mode + 4, bit}}, "1 wrong bit corrected", "one wrong registration bit not repaired");
+        fixed({{checksum, bit}}, "1 wrong bit corrected", "one wrong BCS bit not repaired");
+        fixed({{text, bit}, {text + 30, 7 - bit}}, "2 wrong bits corrected", "two damaged characters not repaired");
+        fixed({{text + 5, bit}, {checksum + 1, bit}}, "2 wrong bits corrected", "text and BCS bits not repaired");
+    }
+    require(damaged({{text, 1}, {text, 2}}).empty(), "two wrong bits in one character accepted");
+    require(damaged({{text, 1}, {text + 1, 1}, {text + 2, 1}}).empty(), "three damaged characters accepted");
+    require(damaged({{checksum, 1}, {checksum, 3}}).empty(), "two wrong BCS bits accepted");
+    const auto clean = decode(modulate(frame()));
+    require(clean.at(0).text == intact && value(clean[0].fields, "Repaired").empty() &&
+            value(clean[0].fields, "Check") == "CRC and parity correct", "intact message marked as repaired");
+    // One bit at a twentieth of the level: weak, but right.
+    auto fade = modulate(frame(), {.offset = 0, .tail = 100});
+    const size_t weak = 29 + (text + 8) * 40;
+    for (size_t i = weak - 3; i < weak + 8; ++i) fade[i] = int16_t(fade[i] / 20);
+    const auto faded = decode(fade);
+    require(faded.size() == 1 && faded[0].text.ends_with(intact), "one weak bit lost the message");
+}
+
 void le(std::ostream& out, uint32_t value, unsigned n) {
     for (unsigned i = 0; i < n; ++i) out.put(char((value >> (8 * i)) & 0xff));
 }
@@ -183,6 +223,7 @@ int main(int argc, char** argv) {
         const auto demo = modulate(frame());
         tests(demo);
         fields(demo);
+        repairs();
         if (argc == 2) wav(argv[1], demo);
         std::cout << "ACARS waveform tests passed\n";
     } catch (const std::exception& e) {

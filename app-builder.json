@@ -1,6 +1,6 @@
 {
   "package_name": "zerodx",
-  "version": "0.20.24",
+  "version": "0.20.25",
   "app_name": "ZeroDX",
   "bin_name": "zerodx",
   "description": "Receive-only digital modes, listening and scanners for Cardputer Zero",

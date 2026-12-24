@@ -15,6 +15,7 @@ constexpr unsigned samples_per_bit = 5;
 // The oldest received bit is at the least significant end of the register.
 constexpr uint64_t sync = 0x0116162aabff, sync_mask = 0xffffffffffff;
 constexpr size_t header_length = 12, text_limit = 220;
+constexpr unsigned weak_limit = 8;
 
 constexpr bool digit(char c) { return c >= '0' && c <= '9'; }
 constexpr bool upper(char c) { return c >= 'A' && c <= 'Z'; }
@@ -36,7 +37,7 @@ class Acars final : public Decoder {
         uint64_t bits = 0;
         float score = 0;
     };
-    enum class Stage { Hunt, Header, AfterHeader, Text, BcsLow, BcsHigh, End };
+    enum class Stage { Hunt, Block };
     Sink sink_;
     const bool timed_;
     std::array<float, 8> samples_{};
@@ -48,12 +49,16 @@ class Acars final : public Decoder {
     float sync_score_ = 0, phase_ = 0, level_ = 0;
     bool picking_sync_ = false, sync_inverted_ = false, inverted_ = false;
     Stage stage_ = Stage::Hunt;
+    // From the mode character through the suffix, two BCS octets and DEL.
+    std::array<uint8_t, header_length + 1 + text_limit + 1 + 3> block_;
+    size_t size_ = 0, end_ = 0; // end_: past the suffix, once received
+    unsigned damaged_ = 0;      // characters with bad parity
+    unsigned weak_ = 0;
     std::array<char, header_length> header_;
     std::array<char, text_limit> text_;
-    size_t header_size_ = 0, text_size_ = 0;
+    size_t text_size_ = 0;
     uint8_t byte_ = 0;
     unsigned bits_ = 0;
-    uint16_t bcs_ = 0;
     bool down_ = false;
 
     float sample(unsigned back) const { return samples_[(cursor_ - back) & 7]; }
@@ -86,7 +91,7 @@ class Acars final : public Decoder {
         return (printable(a) && printable(b)) || (a == '_' && b == del);
     }
 
-    void publish() {
+    void publish(unsigned repaired) {
         if (!sink_.report) return;
         const std::string_view text(text_.data(), text_size_);
         // §3.4: downlink MSN sequence 'A' is the first block; ETX alone
@@ -96,8 +101,8 @@ class Acars final : public Decoder {
             !alnum(text[0]) || !digit(text[1]) || !digit(text[2]) || text[3] != 'A' ||
             !std::all_of(text.begin() + 4, text.begin() + 10, alnum))) return;
 
-        std::string line = "Label ";
-        line.reserve(39 + text.size());
+        std::string line = repaired ? "Repaired: Label " : "Label ";
+        line.reserve(49 + text.size());
         line += header_[9];
         if (header_[10] == del) line += "DEL";
         else line += header_[10];
@@ -134,44 +139,106 @@ class Acars final : public Decoder {
         m.block = header_[11];
         m.down = down_;
         if (timed_) m.tick = frame_at_;
+        m.repaired = int(repaired);
         sink_.report({frame_at_, "ACARS", std::move(line), std::nullopt, acars_fields(m)});
     }
 
-    void octet(uint8_t v) {
+    // What flipping one bit of a character, with `after` characters behind it,
+    // changes in the BCS.
+    static uint16_t flip(unsigned bit, size_t after) {
+        uint16_t change = bcs_byte(0, uint8_t(1u << bit));
+        while (after--) change = bcs_byte(change, 0);
+        return change;
+    }
+
+    // Corrects at most two wrong bits. Parity must point at each damaged
+    // character, so a repair tries at most 136 of the 65536 BCS values; two
+    // wrong bits in one character pass parity and stay rejected. A second
+    // possible repair rejects the block. Returns the bits changed, 0 for none.
+    unsigned repair(uint16_t error) {
+        std::array<size_t, 2> at{};
+        size_t bad = 0;
+        for (size_t i = 0; i < end_; ++i)
+            if ((std::popcount(block_[i]) & 1) == 0) at[bad++] = i; // damaged_ limits these to 2
+        // Only the BCS itself is wrong: the characters stand as received.
+        if (!bad) return std::has_single_bit(error) ? 1 : 0;
+        unsigned found = 0, changed = 0;
+        std::array<uint8_t, 2> fix{};
+        for (unsigned a = 0; a < 8; ++a) {
+            const uint16_t left = error ^ flip(a, end_ - 1 - at[0]);
+            if (bad == 1) {
+                if (left && !std::has_single_bit(left)) continue;
+                ++found;
+                changed = left ? 2 : 1;
+                fix[0] = uint8_t(1u << a);
+            } else for (unsigned b = 0; b < 8; ++b) {
+                if (left != flip(b, end_ - 1 - at[1])) continue;
+                ++found;
+                changed = 2;
+                fix = {uint8_t(1u << a), uint8_t(1u << b)};
+            }
+        }
+        if (found != 1) return 0;
+        for (size_t i = 0; i < bad; ++i) block_[at[i]] ^= fix[i];
+        return changed;
+    }
+
+    void complete() {
+        stage_ = Stage::Hunt;
+        if (block_[end_ + 2] != del) return; // odd parity as it stands
         // The BCS is raw, uncomplemented CRC-16/CCITT in wire byte order.
         // Odd parity also participates in the CRC (mode through ETX).
-        if (stage_ == Stage::BcsLow) {
-            stage_ = v == uint8_t(bcs_) ? Stage::BcsHigh : Stage::Hunt;
+        uint16_t bcs = 0;
+        for (size_t i = 0; i < end_; ++i) bcs = bcs_byte(bcs, block_[i]);
+        const uint16_t error = bcs ^ uint16_t(block_[end_] | block_[end_ + 1] << 8);
+        unsigned repaired = 0;
+        if (error || damaged_) {
+            repaired = repair(error);
+            if (!repaired) return;
+        }
+        for (size_t i = 0; i < header_length; ++i) header_[i] = char(block_[i] & 0x7f);
+        if (!header_ok()) return;
+        text_size_ = 0;
+        if (end_ > header_length + 1) {
+            if ((block_[header_length] & 0x7f) != stx) return;
+            for (size_t i = header_length + 1; i + 1 < end_; ++i) {
+                const char c = char(block_[i] & 0x7f);
+                if (!printable(c) && !layout(c)) return;
+                text_[text_size_++] = c;
+            }
+        }
+        publish(repaired);
+    }
+
+    void octet(uint8_t v) {
+        block_[size_++] = v;
+        if (end_) {
+            if (size_ == end_ + 3) complete();
             return;
         }
-        if (stage_ == Stage::BcsHigh) {
-            stage_ = v == uint8_t(bcs_ >> 8) ? Stage::End : Stage::Hunt;
-            return;
-        }
+        const bool good = std::popcount(v) & 1;
+        if (!good && ++damaged_ > 2) { stage_ = Stage::Hunt; return; }
         const char c = char(v & 0x7f);
-        if ((std::popcount(v) & 1) == 0) { stage_ = Stage::Hunt; return; }
-        if (stage_ == Stage::End) {
-            stage_ = Stage::Hunt;
-            if (c == del) publish();
+        // An undamaged header is checked at once, to resume the hunt early.
+        if (size_ == header_length && !damaged_) {
+            for (size_t i = 0; i < header_length; ++i) header_[i] = char(block_[i] & 0x7f);
+            if (!header_ok()) { stage_ = Stage::Hunt; return; }
+        }
+        if (size_ <= header_length || !good) {
+            if (size_ == header_length + 1 + text_limit + 1) stage_ = Stage::Hunt;
             return;
         }
-        bcs_ = bcs_byte(bcs_, v);
-        if (stage_ == Stage::Header) {
-            header_[header_size_++] = c;
-            if (header_size_ == header_length) stage_ = header_ok() ? Stage::AfterHeader : Stage::Hunt;
-        } else if (stage_ == Stage::AfterHeader) {
-            stage_ = c == stx ? Stage::Text : c == etx ? Stage::BcsLow : Stage::Hunt;
-        } else if (c == etx && text_size_ != 0) {
-            stage_ = Stage::BcsLow;
-        } else if ((printable(c) || layout(c)) && text_size_ < text_limit) {
-            text_[text_size_++] = c;
-        } else {
-            stage_ = Stage::Hunt; // Includes ETB, other controls, and overlength text.
-        }
+        // A suffix directly after the header, or after at least one character.
+        if (c == etx && size_ != header_length + 2) { end_ = size_; return; }
+        // ETB, other controls and overlength text.
+        const bool valid = size_ == header_length + 1 ? c == stx : printable(c) || layout(c);
+        if (!valid || size_ == header_length + 1 + text_limit + 1) stage_ = Stage::Hunt;
     }
 
     void symbol(float soft) {
-        if (std::abs(soft) < .12f * level_) { stage_ = Stage::Hunt; return; }
+        // A weak bit is often still right, and the BCS decides. Several mean the
+        // signal ended.
+        if (std::abs(soft) < .12f * level_ && ++weak_ > weak_limit) { stage_ = Stage::Hunt; return; }
         byte_ |= uint8_t(((soft > 0) != inverted_) << bits_);
         if (++bits_ == 8) {
             const uint8_t v = byte_;
@@ -210,13 +277,13 @@ class Acars final : public Decoder {
         }
         if (picking_sync_ && at == sync_until_) {
             picking_sync_ = false;
-            stage_ = Stage::Header;
+            stage_ = Stage::Block;
             frame_at_ = sync_at_ - 3; // boundary between SOH and Mode
             due_ = sync_at_ + samples_per_bit;
             inverted_ = sync_inverted_;
             level_ = sync_score_;
             phase_ = 0;
-            header_size_ = text_size_ = bits_ = bcs_ = byte_ = 0;
+            size_ = end_ = bits_ = damaged_ = weak_ = byte_ = 0;
         }
         if (stage_ == Stage::Hunt || at != due_) return;
 
@@ -248,7 +315,7 @@ public:
         // The recording can end at the last DEL edge, before the centered
         // filter's lookahead. Use the received samples only, and only if the
         // clock reached that edge and no other bits remain to be decoded.
-        if (stage_ == Stage::End && bits_ == 7 && expected_ &&
+        if (stage_ == Stage::Block && end_ && size_ == end_ + 2 && bits_ == 7 && expected_ &&
             *expected_ >= due_ - 3 && *expected_ <= due_) {
             const int back = int(*expected_ - (due_ - 3) - 1);
             float soft = -sample(unsigned(back + 1)) - sample(unsigned(back + 2));
