@@ -78,7 +78,12 @@ Add them with **6 Source → 6 Add**, or in `~/.config/zerodx/receivers.json`:
 ]
 ```
 
-An RTL-SDR dongle on the USB port is found automatically.
+An RTL-SDR dongle on the USB port is found automatically and receives from 24 MHz up. If it is off frequency, save its
+serial number and correction in ppm (positive when signals appear too low):
+
+```json
+[{"source": "usb", "name": "RTL-SDR USB", "host": "serial:1090", "low": 24000000, "high": 1766000000, "ppm": 17}]
+```
 
 ### HFDL
 
