@@ -23,10 +23,12 @@ int main(int argc,char** argv) try {
     FakeRtlTcp* dongle=nullptr;
     FakeRtlTcp rtl({},[&](uint64_t n,uint32_t center)->std::complex<double> {
         const double t=double(n)/dongle->pace;
-        if (center==98000000) {
-            if (dongle->pace!=wide) return {}; // no station in a narrow stream
+        if (std::abs(98000000.0-center)<=300000) {
+            // As on a real dongle, a station on the center is not usable.
+            const double offset=98000000.0-center;
+            if (dongle->pace!=wide || std::abs(offset)<110000) return {};
             const auto x=broadcast[n%broadcast.size()];
-            return {x.real(),x.imag()};
+            return std::complex<double>(x.real(),x.imag())*std::polar(1.0,2*std::numbers::pi*offset*t);
         }
         const double offset=156800000.0-center;
         if (std::abs(offset)>100000) return {};

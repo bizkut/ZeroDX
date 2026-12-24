@@ -74,9 +74,12 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
     TcpStopScope tcp_stop(stop,r.public_directory);
     // An RTL tuned exactly to an NFM channel puts its DC spike on the
     // carrier, where it holds the squelch open. Tune above the channel and
-    // shift it back digitally. SpyServer tunes digitally itself.
+    // shift it back digitally. A broadcast station on the center decodes no
+    // RDS at any stream rate; 250 kHz beside it, 77 of 77 groups (FC0013).
+    // SpyServer tunes digitally itself.
     const bool rtl=r.source==Source::Usb || r.source==Source::RtlTcp;
-    const int shift=rtl && tuning.demod==Demod::NFM?int(std::min<uint32_t>(r.rtl.rate/4,100000)):0;
+    const int shift=rtl && tuning.demod==Demod::NFM?int(std::min<uint32_t>(r.rtl.rate/4,100000)):
+                    rtl && tuning.demod==Demod::WFM?250000:0;
     std::optional<uint32_t> next,next_data;
     ListenOptions options{hooks.status,r.itu_region,squelch,shift,hooks.data?tap:DataTap::None,{}};
     if (options.tap!=DataTap::None)
@@ -113,9 +116,7 @@ void run_listen(const Receiver& r,Tuning tuning,SessionHooks hooks,std::stop_tok
         } else {
             auto rtl=r.rtl;
             rtl.center_hz=uint32_t(tuning.dial)+uint32_t(r.offset)+uint32_t(shift);
-            // At the 240 kS/s default the dongle's own filter cuts into a broadcast
-            // station: 8-18 dB more noise under the pilot and no RDS (five
-            // stations, FC0013). Stream 960 kS/s and filter here instead.
+            // Room for a broadcast station 250 kHz beside the center.
             if (tuning.demod==Demod::WFM) rtl.rate=std::max(rtl.rate,960000u);
             if (r.source==Source::Usb) receive_usb(r.host,rtl,sink);
             else receive_rtl_tcp(r.host,port(1234),rtl,sink,0);
